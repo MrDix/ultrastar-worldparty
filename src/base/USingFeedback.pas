@@ -99,6 +99,8 @@ type
 
       function MarkLinesEnabled(): boolean;
       function PitchLogEnabled(): boolean;
+
+      property Recording: boolean read fRecording;
   end;
 
 function SingFeedback(): TSingFeedback;
@@ -339,11 +341,14 @@ begin
     Exit;
   end;
 
+  // locale independent numbers and ISO 8601 times
   FS := DefaultFormatSettings;
   FS.DecimalSeparator := '.';
+  FS.TimeSeparator := ':';
+  FS.DateSeparator := '-';
   Created := Now();
 
-  BaseName := FormatDateTime('yyyymmdd"_"hhnnss', Created) + '_' +
+  BaseName := FormatDateTime('yyyymmdd"_"hhnnss', Created, FS) + '_' +
       SanitizeFileName(Song.Artist + ' - ' + Song.Title);
   FileName := FeedbackPath.Append(BaseName + '.json');
   Suffix := 1;
@@ -358,7 +363,7 @@ begin
     Put('{' + LineEnding);
     Put('  "schema": ' + IntToStr(FEEDBACK_SCHEMA) + ',' + LineEnding);
     Put('  "game": ' + JsonString(USWPVersionStr()) + ',' + LineEnding);
-    Put('  "created": ' + JsonString(FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Created)) + ',' + LineEnding);
+    Put('  "created": ' + JsonString(FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Created, FS)) + ',' + LineEnding);
     Put('  "song": {' + LineEnding);
     Put('    "artist": ' + JsonString(Song.Artist) + ',' + LineEnding);
     Put('    "title": ' + JsonString(Song.Title) + ',' + LineEnding);

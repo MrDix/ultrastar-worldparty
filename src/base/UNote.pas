@@ -404,6 +404,7 @@ var
   RawToneValid:        boolean; // detection before the scoring changes it (sing feedback)
   RawToneAbs:          integer;
   BeatHit:             boolean; // the player hit the note on this beat (sing feedback)
+  LogFragment:         PLineFragment; // the chart note of this beat (sing feedback)
 begin
   ActualTone := 0;
   NoteHit := false;
@@ -427,6 +428,7 @@ begin
       begin
         // check for an active note at the current time defined in the lyrics
         NoteAvailable := false;
+        LogFragment := nil;
         SentenceDetected := SentenceMin;
         for SentenceIndex := SentenceMin to SentenceMax do
         begin
@@ -442,6 +444,7 @@ begin
             begin
               SentenceDetected := SentenceIndex;
               NoteAvailable := true;
+              LogFragment := CurrentLineFragment;
               Break;
             end;
           end;
@@ -492,6 +495,7 @@ begin
             begin
               // set the current note type
               CurrentNoteType := CurrentLineFragment.NoteType;
+              LogFragment := CurrentLineFragment;
               // compare notes (from song-file and from player)
 
               // move players tone to proper octave
@@ -636,8 +640,13 @@ begin
         end; // if Detected
 
         if (SingFeedback.PitchLogEnabled) then
+        begin
+          // log the note that was scored, else e.g. a freestyle note
+          if (LogFragment = nil) then
+            LogFragment := FindFeedbackFragment(CP, SentenceMin, SentenceMax, ActualBeat);
           SingFeedback.LogBeat(ActualBeat, PlayerIndex, CP, RawToneValid, RawToneAbs,
-              FindFeedbackFragment(CP, SentenceMin, SentenceMax, ActualBeat), BeatHit);
+              LogFragment, BeatHit);
+        end;
       end;
     end; // for PlayerIndex
   end; // for ActualBeat

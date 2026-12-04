@@ -118,13 +118,13 @@ the chart. Only pitch numbers are stored, never audio.
 * While singing, the game logs the detected pitch of every player on
   every beat, together with the note of the chart on that beat.
 
-When a song ends (also when it is left with Escape, or when a medley
-moves on to the next song), one file per song is written to the
-`feedback` folder in the game's user data folder (next to
-`screenshots`). Nothing is written if nobody sang and no line was
-marked. Restarting a song with R drops what was recorded for it. The
-file name is the time stamp followed by artist and title, e.g.
-`20261204_201500_Artist_-_Title.json`. Its fields:
+When a song ends (also when it is left with Escape, when a medley
+moves on to the next song, or when the game is closed during the song),
+one file per song is written to the `feedback` folder in the game's
+user data folder (next to `screenshots`). Nothing is written if nobody
+sang and no line was marked. Restarting a song with R drops what was
+recorded for it. The file name is the time stamp followed by artist and
+title, e.g. `20261204_201500_Artist_-_Title.json`. Its fields:
 
 * `schema` (currently 1), `game` (version), `created` (local time).
 * `song`: `artist`, `title`, `file` (full path of the song file), `md5`

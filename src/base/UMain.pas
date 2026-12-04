@@ -81,6 +81,7 @@ uses
   UPathUtils,
   UPlaylist,
   UMusic,
+  UScreenSingController,
   URecord,
   UBeatTimer,
   UPlatform,
@@ -243,6 +244,16 @@ begin
     // TODO:
     // call an uninitialize routine for every initialize step
     // or at least use the corresponding Free methods
+
+    // the game was closed while singing: keep the song's sing feedback
+    // (does nothing if the song was finished before)
+    try
+      if (ScreenSing <> nil) then
+        ScreenSing.WriteSingFeedback();
+    except
+      on E: Exception do
+        Log.LogWarn('Could not write the sing feedback: ' + E.Message, 'Finalization');
+    end;
 
     Log.LogStatus('Closing DB file', 'Finalization');
     if (DataBase <> nil) then

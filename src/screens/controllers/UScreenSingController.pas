@@ -88,8 +88,8 @@ type
 
     procedure SongError();
 
+    procedure InitLyrics();
     procedure MarkCurrentLine();
-    procedure WriteSingFeedback();
   public
     eSongLoaded: THookableEvent; //< event is called after lyrics of a song are loaded on OnShow
     Paused:     boolean; //pause Mod
@@ -188,6 +188,7 @@ type
     procedure AutoSaveScore;
 
     procedure Finish; virtual;
+    procedure WriteSingFeedback();
     procedure Pause; // toggle pause
     procedure UpdateMedleyStats(medley_end: boolean);
     procedure OnSentenceEnd(CP: integer; SentenceIndex: cardinal);     // for linebonus + singbar
@@ -276,9 +277,17 @@ begin
         // the song starts again, drop its feedback like the scores
         SingFeedback.Clear();
 
-		Lyrics.Clear(CurrentSong.BPM);
-		LyricsDuetP1.Clear(CurrentSong.BPM);
-		LyricsDuetP2.Clear(CurrentSong.BPM);
+        // start again at the first line, Sing() only moves the current
+        // line forward
+        for i1 := 0 to High(CurrentSong.Lines) do
+          CurrentSong.Lines[i1].Current := 0;
+        for i1 := 0 to High(Player) do
+        begin
+          Player[i1].LengthNote := 0;
+          Player[i1].HighNote := -1;
+          SetLength(Player[i1].Note, 0);
+        end;
+        InitLyrics();
 
         Scores.Init;
         Exit;
@@ -1191,6 +1200,39 @@ begin
   SingFeedback.StartSong(VocalsInput.Active);
 
   // main text
+  InitLyrics();
+
+  // set position of line bonus - line bonus end
+  // set number of empty sentences for line bonus
+  NumEmptySentences[0] := 0;
+  NumEmptySentences[1] := 0;
+
+  if (CurrentSong.isDuet) and (PlayersPlay <> 1) then
+  begin
+    for Index := Low(CurrentSong.Lines[1].Line) to High(CurrentSong.Lines[1].Line) do
+    if CurrentSong.Lines[1].Line[Index].TotalNotes = 0 then
+      Inc(NumEmptySentences[1]);
+
+    for Index := Low(CurrentSong.Lines[0].Line) to High(CurrentSong.Lines[0].Line) do
+    if CurrentSong.Lines[0].Line[Index].TotalNotes = 0 then
+      Inc(NumEmptySentences[0]);
+  end
+  else
+  begin
+    for Index := Low(CurrentSong.Lines[0].Line) to High(CurrentSong.Lines[0].Line) do
+      if CurrentSong.Lines[0].Line[Index].TotalNotes = 0 then
+        Inc(NumEmptySentences[0]);
+  end;
+
+  eSongLoaded.CallHookChain(False);
+
+  if (ScreenSong.Mode = smMedley) and (PlaylistMedley.CurrentMedleySong>1) then
+    onShowFinish;
+end;
+
+{ Clears the lyrics and fills their queues from the first line. }
+procedure TScreenSingController.InitLyrics();
+begin
   Lyrics.Clear(CurrentSong.BPM);
   LyricsDuetP1.Clear(CurrentSong.BPM);
   LyricsDuetP2.Clear(CurrentSong.BPM);
@@ -1225,33 +1267,6 @@ begin
   GoldenRec.SentenceChange(0);
   if (CurrentSong.isDuet) and (PlayersPlay <> 1) then
     GoldenRec.SentenceChange(1);
-
-  // set position of line bonus - line bonus end
-  // set number of empty sentences for line bonus
-  NumEmptySentences[0] := 0;
-  NumEmptySentences[1] := 0;
-
-  if (CurrentSong.isDuet) and (PlayersPlay <> 1) then
-  begin
-    for Index := Low(CurrentSong.Lines[1].Line) to High(CurrentSong.Lines[1].Line) do
-    if CurrentSong.Lines[1].Line[Index].TotalNotes = 0 then
-      Inc(NumEmptySentences[1]);
-
-    for Index := Low(CurrentSong.Lines[0].Line) to High(CurrentSong.Lines[0].Line) do
-    if CurrentSong.Lines[0].Line[Index].TotalNotes = 0 then
-      Inc(NumEmptySentences[0]);
-  end
-  else
-  begin
-    for Index := Low(CurrentSong.Lines[0].Line) to High(CurrentSong.Lines[0].Line) do
-      if CurrentSong.Lines[0].Line[Index].TotalNotes = 0 then
-        Inc(NumEmptySentences[0]);
-  end;
-
-  eSongLoaded.CallHookChain(False);
-
-  if (ScreenSong.Mode = smMedley) and (PlaylistMedley.CurrentMedleySong>1) then
-    onShowFinish;
 end;
 
 procedure TScreenSingController.ClearSettings;
@@ -1495,7 +1510,7 @@ begin
         Continue;
       Dec(LineIndex);
       Line := @CurrentSong.Lines[CP].Line[LineIndex];
-      if (Line.HighNote < 0) then
+      if (Line.HighNote < 0) or (Beat < Line.Note[0].Start) then
         Continue;
     end;
 
@@ -1535,6 +1550,10 @@ var
   Players: array of TFeedbackPlayer;
   I:       integer;
 begin
+  // also called on quit, when the song may have been finished long ago
+  if (not SingFeedback.Recording) then
+    Exit;
+
   SetLength(Players, PlayersPlay);
   for I := 0 to PlayersPlay - 1 do
   begin
