@@ -47,6 +47,7 @@ var
   ThemePath:        IPath;
   SkinsPath:        IPath;
   ScreenshotsPath:  IPath;
+  FeedbackPath:     IPath; // sing feedback files, created when the first file is written
   CoverPaths:       IInterfaceList;
   LanguagesPath:    IPath;
   PluginPath:       IPath;
@@ -313,6 +314,9 @@ begin
   begin
     Log.LogWarn('Screenshot directory "'+ UserPath.ToNative +'" not available', 'InitializePaths');
   end;
+
+  // Sing feedback directory, see USingFeedback
+  FeedbackPath := UserPath.Append('feedback');
 
   // Add category cover paths
   AddCoverPath(SharedPath.Append('covers'));

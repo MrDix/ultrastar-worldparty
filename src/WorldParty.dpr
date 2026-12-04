@@ -164,6 +164,7 @@ uses
   USingScores            in 'base\USingScores.pas',
   UPathUtils             in 'base\UPathUtils.pas',
   UNote                  in 'base\UNote.pas',
+  USingFeedback          in 'base\USingFeedback.pas',
   UBeatTimer             in 'base\UBeatTimer.pas',
 
   TextGL                 in 'base\TextGL.pas',

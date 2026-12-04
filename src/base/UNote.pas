@@ -155,6 +155,7 @@ uses
   UPathUtils,
   UPlatform,
   UPlaylist,
+  USingFeedback,
   USkins,
   USongs,
   UThemes;
@@ -353,6 +354,31 @@ begin
   end;
 end;
 
+{ Returns the chart note of track CP active on Beat (freestyle notes
+  included) or nil, for the sing feedback pitch log. }
+function FindFeedbackFragment(CP, SentenceMin, SentenceMax, Beat: integer): PLineFragment;
+var
+  SentenceIndex: integer;
+  NoteIndex:     integer;
+begin
+  Result := nil;
+  for SentenceIndex := SentenceMin to SentenceMax do
+  begin
+    with CurrentSong.Lines[CP].Line[SentenceIndex] do
+    begin
+      for NoteIndex := 0 to HighNote do
+      begin
+        if (Note[NoteIndex].Length > 0) and (Note[NoteIndex].Start <= Beat) and
+           (Note[NoteIndex].Start + Note[NoteIndex].Length > Beat) then
+        begin
+          Result := @Note[NoteIndex];
+          Exit;
+        end;
+      end;
+    end;
+  end;
+end;
+
 procedure NewNote(CP: integer; Screen: TScreenSingController);
 var
   LineFragmentIndex:   integer;
@@ -375,6 +401,9 @@ var
   MaxSongPoints:       integer; // max. points for the song (without line bonus)
   CurNotePoints:       real;    // Points for the cur. Note (PointsperNote * ScoreFactor[CurNote])
   CurrentNoteType:     TNoteType;
+  RawToneValid:        boolean; // detection before the scoring changes it (sing feedback)
+  RawToneAbs:          integer;
+  BeatHit:             boolean; // the player hit the note on this beat (sing feedback)
 begin
   ActualTone := 0;
   NoteHit := false;
@@ -438,6 +467,12 @@ begin
 
         // analyze buffer
         CurrentSound.AnalyzeBuffer;
+
+        // sing feedback: keep the raw detection, the scoring below moves
+        // CurrentSound.Tone to the octave of the note
+        RawToneValid := CurrentSound.ToneValid;
+        RawToneAbs := CurrentSound.ToneAbs;
+        BeatHit := false;
 
         // add some noise
         // TODO: do we need this?
@@ -534,6 +569,7 @@ begin
               end;
             end; // operation
           end; // for
+          BeatHit := NoteHit;
 
           // check if we have to add a new note or extend the note's length
           if (SentenceDetected = SentenceMax) then
@@ -598,6 +634,10 @@ begin
           end; // if SentenceDetected = SentenceMax
 
         end; // if Detected
+
+        if (SingFeedback.PitchLogEnabled) then
+          SingFeedback.LogBeat(ActualBeat, PlayerIndex, CP, RawToneValid, RawToneAbs,
+              FindFeedbackFragment(CP, SentenceMin, SentenceMax, ActualBeat), BeatHit);
       end;
     end; // for PlayerIndex
   end; // for ActualBeat

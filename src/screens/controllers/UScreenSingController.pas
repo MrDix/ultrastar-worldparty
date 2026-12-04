@@ -87,6 +87,9 @@ type
     procedure LoadNextSong();
 
     procedure SongError();
+
+    procedure MarkCurrentLine();
+    procedure WriteSingFeedback();
   public
     eSongLoaded: THookableEvent; //< event is called after lyrics of a song are loaded on OnShow
     Paused:     boolean; //pause Mod
@@ -209,6 +212,7 @@ uses
   USong,
   UParty,
   UPathUtils,
+  USingFeedback,
   UUnicodeUtils,
   UWebcam,
   UWebSDK;
@@ -268,6 +272,9 @@ begin
           Scores.AddPlayer(Tex_ScoreBG[i1], Color);
         end;
         LyricsState.SetCurrentTime(CurrentSong.Start);
+
+        // the song starts again, drop its feedback like the scores
+        SingFeedback.Clear();
 
 		Lyrics.Clear(CurrentSong.BPM);
 		LyricsDuetP1.Clear(CurrentSong.BPM);
@@ -366,6 +373,16 @@ begin
         Ini.SingTimebarMode := Ord(fTimebarMode);
         Ini.SaveSingTimebarMode;
         Exit;
+      end;
+
+      // mark the current line as wrong (sing feedback)
+      Ord('M'):
+      begin
+        if (SingFeedback.MarkLinesEnabled) then
+        begin
+          MarkCurrentLine();
+          Exit;
+        end;
       end;
 
       // skip intro
@@ -1170,6 +1187,9 @@ begin
     AudioInput.CaptureStart;
   end;
 
+  // start recording the sing feedback of this song
+  SingFeedback.StartSong(VocalsInput.Active);
+
   // main text
   Lyrics.Clear(CurrentSong.BPM);
   LyricsDuetP1.Clear(CurrentSong.BPM);
@@ -1285,6 +1305,9 @@ var
   len, num: integer;
 
 begin
+  // before the next medley song is loaded
+  WriteSingFeedback();
+
   AudioInput.CaptureStop;
   VocalsInput.Close();
   AudioPlayback.Stop;
@@ -1422,6 +1445,110 @@ begin
     FadeOut := true;
   end;
 
+end;
+
+{ Marks the line currently sung as wrong for the sing feedback. Before the
+  first note of a line the previous line is marked, as the player reacts to
+  what was just heard. In duets the line closest to the current beat is
+  marked, both if both tracks are singing. }
+procedure TScreenSingController.MarkCurrentLine();
+var
+  MaxCP, CP:         integer;
+  LineIndex:         integer;
+  Beat:              integer;
+  Time:              real;
+  Line:              PLine;
+  LineStart:         integer;
+  LineEnd:           integer;
+  BestDistance:      integer;
+  Candidate:         array [0..1] of integer;
+  CandidateDistance: array [0..1] of integer;
+  Found:             boolean;
+begin
+  // the lyrics timer must not be triggered before the screen is shown
+  if (not ShowFinish) then
+    Exit;
+
+  Beat := LyricsState.CurrentBeat;
+  Time := LyricsState.GetCurrentTime();
+
+  MaxCP := 0;
+  if (CurrentSong.isDuet) and (PlayersPlay <> 1) then
+    MaxCP := 1;
+
+  Candidate[0] := -1;
+  Candidate[1] := -1;
+  CandidateDistance[0] := High(integer);
+  CandidateDistance[1] := High(integer);
+  BestDistance := High(integer);
+  for CP := 0 to MaxCP do
+  begin
+    LineIndex := CurrentSong.Lines[CP].Current;
+    if (LineIndex < 0) or (LineIndex > CurrentSong.Lines[CP].High) then
+      Continue;
+
+    Line := @CurrentSong.Lines[CP].Line[LineIndex];
+    if (Line.HighNote < 0) or (Beat < Line.Note[0].Start) then
+    begin
+      // nothing of this track was sung yet
+      if (LineIndex = 0) then
+        Continue;
+      Dec(LineIndex);
+      Line := @CurrentSong.Lines[CP].Line[LineIndex];
+      if (Line.HighNote < 0) then
+        Continue;
+    end;
+
+    LineStart := Line.Note[0].Start;
+    LineEnd := Line.Note[Line.HighNote].Start + Line.Note[Line.HighNote].Length;
+    Candidate[CP] := LineIndex;
+    if (Beat < LineStart) then
+      CandidateDistance[CP] := LineStart - Beat
+    else if (Beat > LineEnd) then
+      CandidateDistance[CP] := Beat - LineEnd
+    else
+      CandidateDistance[CP] := 0;
+
+    if (CandidateDistance[CP] < BestDistance) then
+      BestDistance := CandidateDistance[CP];
+  end;
+
+  Found := false;
+  for CP := 0 to MaxCP do
+  begin
+    if (Candidate[CP] >= 0) and (CandidateDistance[CP] = BestDistance) then
+    begin
+      Found := true;
+      // a second mark of the same line is ignored, the message is shown again
+      SingFeedback.MarkLine(CP, Candidate[CP], Beat, Time,
+          CurrentSong.Lines[CP].Line[Candidate[CP]]);
+    end;
+  end;
+
+  if (Found) then
+    screenSingViewRef.WriteMessage(Language.Translate('SING_FEEDBACK_LINE_MARKED'));
+end;
+
+{ Writes the sing feedback file of the current song, see USingFeedback. }
+procedure TScreenSingController.WriteSingFeedback();
+var
+  Players: array of TFeedbackPlayer;
+  I:       integer;
+begin
+  SetLength(Players, PlayersPlay);
+  for I := 0 to PlayersPlay - 1 do
+  begin
+    if (I + 1 <= High(PlayerNames)) then
+      Players[I].Name := PlayerNames[I + 1]
+    else
+      Players[I].Name := '';
+    // the same level the scoring uses, see NewNote
+    if (ScreenSong.Mode = smNormal) then
+      Players[I].Level := Ini.PlayerLevel[I]
+    else
+      Players[I].Level := Ini.Difficulty;
+  end;
+  SingFeedback.FinishSong(CurrentSong, Players);
 end;
 
 procedure TScreenSingController.OnSentenceEnd(CP: integer; SentenceIndex: cardinal); //ToDo: split and redo

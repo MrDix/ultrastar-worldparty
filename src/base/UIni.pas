@@ -232,6 +232,10 @@ type
       DeveloperMode:      integer; // only set in the config file, unlocks developer options
       VocalsInput:        integer; // analyze the vocals track of a song instead of the microphones
 
+      // Feedback
+      FeedbackMarkLines:  integer; // the player can mark wrong lines while singing
+      FeedbackPitchLog:   integer; // log the detected pitch of every beat
+
       // WebCam
       WebCamID:         integer;
       WebcamResolution: integer;
@@ -1061,6 +1065,10 @@ begin
   Self.DeveloperMode := ReadArrayIndex(Switch, IniFile, 'Developer', 'DeveloperMode', 0);
   Self.VocalsInput := ReadArrayIndex(Switch, IniFile, 'Developer', 'VocalsInput', 0);
 
+  // Feedback
+  Self.FeedbackMarkLines := ReadArrayIndex(Switch, IniFile, 'Feedback', 'MarkLines', 1);
+  Self.FeedbackPitchLog := ReadArrayIndex(Switch, IniFile, 'Feedback', 'PitchLog', 1);
+
     // Oscilloscope
   Oscilloscope := ReadArrayIndex(IOscilloscope, IniFile, 'Advanced', 'Oscilloscope', 0);
 
@@ -1266,6 +1274,10 @@ begin
   // Developer
   IniFile.WriteString('Developer', 'DeveloperMode', Switch[Self.DeveloperMode]);
   IniFile.WriteString('Developer', 'VocalsInput', Switch[Self.VocalsInput]);
+
+  // Feedback
+  IniFile.WriteString('Feedback', 'MarkLines', Switch[Self.FeedbackMarkLines]);
+  IniFile.WriteString('Feedback', 'PitchLog', Switch[Self.FeedbackPitchLog]);
 
   // Oscilloscope
   IniFile.WriteString('Advanced', 'Oscilloscope', IOscilloscope[Oscilloscope]);
