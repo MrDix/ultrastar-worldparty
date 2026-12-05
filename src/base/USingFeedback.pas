@@ -141,8 +141,15 @@ function LineEndBeat(const Line: TLine): integer;
 var
   Index: integer;
 begin
-  Result := -1;
-  for Index := 0 to Line.HighNote do
+  // -1 only for a line without notes; otherwise start from the first note, so lines at
+  // negative beats keep their real end
+  if (Line.HighNote < 0) then
+  begin
+    Result := -1;
+    Exit;
+  end;
+  Result := Line.Note[0].Start + Line.Note[0].Length;
+  for Index := 1 to Line.HighNote do
     if (Line.Note[Index].Start + Line.Note[Index].Length > Result) then
       Result := Line.Note[Index].Start + Line.Note[Index].Length;
 end;
