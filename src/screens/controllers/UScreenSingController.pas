@@ -1524,7 +1524,7 @@ begin
 
     // the line has started; it is active until its end beat (exclusive),
     // an active line is preferred over one that has ended
-    LineEnd := Line.Note[Line.HighNote].Start + Line.Note[Line.HighNote].Length;
+    LineEnd := LineEndBeat(Line^);
     Candidate[CP] := LineIndex;
     if (Beat < LineEnd) then
       CandidateDistance[CP] := 0

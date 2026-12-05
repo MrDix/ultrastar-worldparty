@@ -107,6 +107,10 @@ type
 
 function SingFeedback(): TSingFeedback;
 
+{ End beat (exclusive) of the line: the latest end of its notes, which may
+  overlap. -1 for a line without notes. }
+function LineEndBeat(const Line: TLine): integer;
+
 implementation
 
 uses
@@ -131,6 +135,16 @@ begin
     singleton_SingFeedback := TSingFeedback.Create();
 
   Result := singleton_SingFeedback;
+end;
+
+function LineEndBeat(const Line: TLine): integer;
+var
+  Index: integer;
+begin
+  Result := -1;
+  for Index := 0 to Line.HighNote do
+    if (Line.Note[Index].Start + Line.Note[Index].Length > Result) then
+      Result := Line.Note[Index].Start + Line.Note[Index].Length;
 end;
 
 { TSingFeedback }
@@ -182,7 +196,7 @@ begin
   fMarks[Index].Track := Track;
   fMarks[Index].LineIndex := LineIndex;
   fMarks[Index].StartBeat := Line.Note[0].Start;
-  fMarks[Index].EndBeat := Line.Note[Line.HighNote].Start + Line.Note[Line.HighNote].Length;
+  fMarks[Index].EndBeat := LineEndBeat(Line);
   fMarks[Index].Text := Line.Lyric;
   Result := true;
 end;
