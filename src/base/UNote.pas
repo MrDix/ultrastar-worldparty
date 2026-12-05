@@ -355,17 +355,21 @@ begin
 end;
 
 { Returns the chart note of track CP active on Beat (freestyle notes
-  included) or nil, for the sing feedback pitch log. }
-function FindFeedbackFragment(CP, SentenceMin, SentenceMax, Beat: integer): PLineFragment;
+  included) or nil, for the sing feedback pitch log. The detection lags
+  behind the displayed line, so all lines up to SentenceMax are searched,
+  backwards until a line ends before Beat. }
+function FindFeedbackFragment(CP, SentenceMax, Beat: integer): PLineFragment;
 var
   SentenceIndex: integer;
   NoteIndex:     integer;
 begin
   Result := nil;
-  for SentenceIndex := SentenceMin to SentenceMax do
+  for SentenceIndex := SentenceMax downto 0 do
   begin
     with CurrentSong.Lines[CP].Line[SentenceIndex] do
     begin
+      if (HighNote >= 0) and (Note[HighNote].Start + Note[HighNote].Length <= Beat) then
+        Exit;
       for NoteIndex := 0 to HighNote do
       begin
         if (Note[NoteIndex].Length > 0) and (Note[NoteIndex].Start <= Beat) and
@@ -495,7 +499,6 @@ begin
             begin
               // set the current note type
               CurrentNoteType := CurrentLineFragment.NoteType;
-              LogFragment := CurrentLineFragment;
               // compare notes (from song-file and from player)
 
               // move players tone to proper octave
@@ -571,9 +574,17 @@ begin
                                                CurrentPlayer.ScoreGoldenInt +
                                                CurrentPlayer.ScoreLineInt;
               end;
+
+              // sing feedback: log the first note that was hit on this
+              // beat, or the last compared note if none was hit (a
+              // freestyle note gives no points, so it is never a hit)
+              if (not BeatHit) then
+              begin
+                LogFragment := CurrentLineFragment;
+                BeatHit := NoteHit and (CurrentLineFragment.NoteType <> ntFreestyle);
+              end;
             end; // operation
           end; // for
-          BeatHit := NoteHit;
 
           // check if we have to add a new note or extend the note's length
           if (SentenceDetected = SentenceMax) then
@@ -643,7 +654,7 @@ begin
         begin
           // log the note that was scored, else e.g. a freestyle note
           if (LogFragment = nil) then
-            LogFragment := FindFeedbackFragment(CP, SentenceMin, SentenceMax, ActualBeat);
+            LogFragment := FindFeedbackFragment(CP, SentenceMax, ActualBeat);
           SingFeedback.LogBeat(ActualBeat, PlayerIndex, CP, RawToneValid, RawToneAbs,
               LogFragment, BeatHit);
         end;

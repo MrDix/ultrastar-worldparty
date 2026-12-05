@@ -1197,7 +1197,7 @@ begin
   end;
 
   // start recording the sing feedback of this song
-  SingFeedback.StartSong(VocalsInput.Active);
+  SingFeedback.StartSong(VocalsInput.Active, ScreenSong.DuetChange and CurrentSong.isDuet);
 
   // main text
   InitLyrics();
@@ -1464,8 +1464,8 @@ end;
 
 { Marks the line currently sung as wrong for the sing feedback. Before the
   first note of a line the previous line is marked, as the player reacts to
-  what was just heard. In duets the line closest to the current beat is
-  marked, both if both tracks are singing. }
+  what was just heard. In duets the active line is marked (both if both
+  tracks are singing), else the line that ended last. }
 procedure TScreenSingController.MarkCurrentLine();
 var
   MaxCP, CP:         integer;
@@ -1473,7 +1473,7 @@ var
   Beat:              integer;
   Time:              real;
   Line:              PLine;
-  LineStart:         integer;
+  Index:             integer;
   LineEnd:           integer;
   BestDistance:      integer;
   Candidate:         array [0..1] of integer;
@@ -1484,8 +1484,10 @@ begin
   if (not ShowFinish) then
     Exit;
 
-  Beat := LyricsState.CurrentBeat;
+  // beat and lines from one time sample, the beats of LyricsState are
+  // only updated on the next frame (e.g. right after a restart)
   Time := LyricsState.GetCurrentTime();
+  Beat := Floor(GetMidBeat(Time - LyricsState.StartTime / 1000));
 
   MaxCP := 0;
   if (CurrentSong.isDuet) and (PlayersPlay <> 1) then
@@ -1498,8 +1500,14 @@ begin
   BestDistance := High(integer);
   for CP := 0 to MaxCP do
   begin
-    LineIndex := CurrentSong.Lines[CP].Current;
-    if (LineIndex < 0) or (LineIndex > CurrentSong.Lines[CP].High) then
+    // the line shown at this beat, like Sing() chooses it
+    LineIndex := -1;
+    for Index := 0 to CurrentSong.Lines[CP].High do
+      if (Beat >= CurrentSong.Lines[CP].Line[Index].Start) then
+        LineIndex := Index;
+    if (LineIndex < 0) then
+      LineIndex := 0;
+    if (LineIndex > CurrentSong.Lines[CP].High) then
       Continue;
 
     Line := @CurrentSong.Lines[CP].Line[LineIndex];
@@ -1514,15 +1522,14 @@ begin
         Continue;
     end;
 
-    LineStart := Line.Note[0].Start;
+    // the line has started; it is active until its end beat (exclusive),
+    // an active line is preferred over one that has ended
     LineEnd := Line.Note[Line.HighNote].Start + Line.Note[Line.HighNote].Length;
     Candidate[CP] := LineIndex;
-    if (Beat < LineStart) then
-      CandidateDistance[CP] := LineStart - Beat
-    else if (Beat > LineEnd) then
-      CandidateDistance[CP] := Beat - LineEnd
+    if (Beat < LineEnd) then
+      CandidateDistance[CP] := 0
     else
-      CandidateDistance[CP] := 0;
+      CandidateDistance[CP] := Beat - LineEnd + 1;
 
     if (CandidateDistance[CP] < BestDistance) then
       BestDistance := CandidateDistance[CP];

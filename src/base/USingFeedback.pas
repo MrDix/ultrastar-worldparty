@@ -75,6 +75,7 @@ type
       fMarkLines:   boolean;
       fPitchLog:    boolean;
       fFromVocals:  boolean;
+      fPartsSwapped: boolean; // duet: track 0 holds the second part of the chart
       fMarks:       array of TFeedbackMark;
       fBeats:       array of TFeedbackBeat;
       fBeatCount:   integer;
@@ -82,8 +83,9 @@ type
 
       procedure WriteFile(Song: TSong; const Players: array of TFeedbackPlayer);
     public
-      { Starts recording a new song, reads the settings. }
-      procedure StartSong(FromVocals: boolean);
+      { Starts recording a new song, reads the settings. PartsSwapped: the
+        duet parts were swapped when the song was loaded. }
+      procedure StartSong(FromVocals, PartsSwapped: boolean);
       { Drops everything recorded for the current song (song restarted). }
       procedure Clear();
       { Marks a line as wrong. Returns false if the line is already marked or
@@ -133,12 +135,13 @@ end;
 
 { TSingFeedback }
 
-procedure TSingFeedback.StartSong(FromVocals: boolean);
+procedure TSingFeedback.StartSong(FromVocals, PartsSwapped: boolean);
 begin
   Clear();
   fMarkLines := (Ini.FeedbackMarkLines = 1);
   fPitchLog := (Ini.FeedbackPitchLog = 1);
   fFromVocals := FromVocals;
+  fPartsSwapped := PartsSwapped;
   fRecording := true;
 end;
 
@@ -314,6 +317,7 @@ procedure TSingFeedback.WriteFile(Song: TSong; const Players: array of TFeedback
 var
   Buffer:     TMemoryStream;
   FileStream: TBinaryFileStream;
+  TempName:   IPath;
   FileName:   IPath;
   BaseName:   UTF8String;
   FS:         TFormatSettings;
@@ -371,7 +375,14 @@ begin
     Put('    "md5": ' + JsonString(Song.MD5) + ',' + LineEnding);
     Put('    "bpm": ' + Num(Song.BPM, 4) + ',' + LineEnding);
     Put('    "gap": ' + Num(Song.GAP, 2) + ',' + LineEnding);
-    Put('    "duet": ' + JsonBool(Song.isDuet) + LineEnding);
+    Put('    "duet": ' + JsonBool(Song.isDuet) + ',' + LineEnding);
+    // chart part (P1/P2) sung on each track
+    if (not Song.isDuet) then
+      Put('    "trackParts": [1]' + LineEnding)
+    else if (fPartsSwapped) then
+      Put('    "trackParts": [2, 1]' + LineEnding)
+    else
+      Put('    "trackParts": [1, 2]' + LineEnding);
     Put('  },' + LineEnding);
     if (fFromVocals) then
       Put('  "source": "vocals",' + LineEnding)
@@ -432,12 +443,23 @@ begin
     Put(LineEnding + '  ]' + LineEnding);
     Put('}' + LineEnding);
 
-    FileStream := TBinaryFileStream.Create(FileName, fmCreate);
+    // write a temporary file and rename it, so no half written .json
+    // file is left behind
+    TempName := FeedbackPath.Append(BaseName + '.json.tmp');
     try
-      Buffer.Position := 0;
-      FileStream.CopyFrom(Buffer, Buffer.Size);
-    finally
-      FileStream.Free;
+      FileStream := TBinaryFileStream.Create(TempName, fmCreate);
+      try
+        Buffer.Position := 0;
+        FileStream.CopyFrom(Buffer, Buffer.Size);
+      finally
+        FileStream.Free;
+      end;
+      if (not TempName.Rename(FileName)) then
+        raise EInOutError.Create('Could not rename ' + TempName.ToNative + ' to ' + FileName.ToNative);
+    except
+      if (TempName.Exists) then
+        TempName.DeleteFile();
+      raise;
     end;
   finally
     Buffer.Free;
