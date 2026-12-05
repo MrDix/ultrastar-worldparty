@@ -141,9 +141,13 @@ temporary `.json.tmp` file first and renamed when complete. Its fields:
   comparable to a digest of the file and not meant to identify a chart.
 * `source`: `microphone`, or `vocals` when the developer option
   `VocalsInput` analyzed the song's `#VOCALS` track instead.
-* `players`: per player `index`, `name` and `level` (the difficulty
-  used for scoring: 0 easy, 1 medium, 2 hard, 3 training,
-  where every note counts as hit).
+* `players`: per player `index`, `name`, `level` (the difficulty that
+  sets the tolerated tone range: the player's level in normal mode, the
+  game difficulty in party and medley modes; 0 easy, 1 medium, 2 hard,
+  3 training), `toneRange` (the tolerated distance in halftones,
+  `2 - level`) and `forcedHits` (true for a player with level 3
+  (training), whose every compared note counts as hit in every mode, so
+  `hit` says nothing about the pitch).
 * `markLines` and `marks`: per mark the song `time` in seconds, the
   `beat` when the key was pressed, the `track` (0 or 1 in duets),
   the `line` index, `startBeat` and `endBeat` of the line's notes and

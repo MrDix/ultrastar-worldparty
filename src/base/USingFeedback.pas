@@ -65,8 +65,10 @@ type
   end;
 
   TFeedbackPlayer = record
-    Name:  UTF8String;
-    Level: integer;
+    Name:       UTF8String;
+    Level:      integer; // difficulty that sets the tolerated tone range
+    ToneRange:  integer; // tolerated distance in halftones (2 - Level)
+    ForcedHits: boolean; // every compared note counts as hit (player level 3)
   end;
 
   TSingFeedback = class
@@ -417,7 +419,9 @@ begin
         Put(',');
       Put(LineEnding + '    {"index": ' + IntToStr(Index) +
           ', "name": ' + JsonString(Players[Index].Name) +
-          ', "level": ' + IntToStr(Players[Index].Level) + '}');
+          ', "level": ' + IntToStr(Players[Index].Level) +
+          ', "toneRange": ' + IntToStr(Players[Index].ToneRange) +
+          ', "forcedHits": ' + JsonBool(Players[Index].ForcedHits) + '}');
     end;
     Put(LineEnding + '  ],' + LineEnding);
 

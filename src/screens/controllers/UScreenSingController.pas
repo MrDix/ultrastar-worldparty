@@ -1462,19 +1462,53 @@ begin
 
 end;
 
-{ Marks the line currently sung as wrong for the sing feedback. Before the
-  first note of a line the previous line is marked, as the player reacts to
-  what was just heard. In duets the active line is marked (both if both
-  tracks are singing), else the line that ended last. }
+{ Returns the line of track CP that a mark at Beat refers to, or -1 if no
+  line of the track has started yet: a line whose notes are being sung
+  (the latest such line if lines overlap), else the line that ended last,
+  as the player reacts to what was just heard. Distance is 0 for an active
+  line, else the number of beats since its end (end beat exclusive). }
+function MarkLineAt(CP, Beat: integer; out Distance: integer): integer;
+var
+  Index:     integer;
+  LineEnd:   integer;
+  LastEnd:   integer;
+begin
+  Result := -1;
+  Distance := High(integer);
+  LastEnd := Low(integer);
+  for Index := 0 to CurrentSong.Lines[CP].High do
+  begin
+    with CurrentSong.Lines[CP].Line[Index] do
+    begin
+      // lines without notes or not started yet
+      if (HighNote < 0) or (Beat < Note[0].Start) then
+        Continue;
+    end;
+    LineEnd := LineEndBeat(CurrentSong.Lines[CP].Line[Index]);
+    if (Beat < LineEnd) then
+    begin
+      // active: the latest active line wins
+      Result := Index;
+      Distance := 0;
+    end
+    else if (Distance > 0) and (LineEnd >= LastEnd) then
+    begin
+      // ended: the line that ended last wins, unless a line is active
+      Result := Index;
+      LastEnd := LineEnd;
+      Distance := Beat - LineEnd + 1;
+    end;
+  end;
+end;
+
+{ Marks the line currently sung as wrong for the sing feedback, see
+  MarkLineAt. In duets the active line is marked (both if both tracks are
+  singing), else the line that ended last. }
 procedure TScreenSingController.MarkCurrentLine();
 var
   MaxCP, CP:         integer;
-  LineIndex:         integer;
   Beat:              integer;
   Time:              real;
-  Line:              PLine;
-  Index:             integer;
-  LineEnd:           integer;
   BestDistance:      integer;
   Candidate:         array [0..1] of integer;
   CandidateDistance: array [0..1] of integer;
@@ -1500,38 +1534,8 @@ begin
   BestDistance := High(integer);
   for CP := 0 to MaxCP do
   begin
-    // the line shown at this beat, like Sing() chooses it
-    LineIndex := -1;
-    for Index := 0 to CurrentSong.Lines[CP].High do
-      if (Beat >= CurrentSong.Lines[CP].Line[Index].Start) then
-        LineIndex := Index;
-    if (LineIndex < 0) then
-      LineIndex := 0;
-    if (LineIndex > CurrentSong.Lines[CP].High) then
-      Continue;
-
-    Line := @CurrentSong.Lines[CP].Line[LineIndex];
-    if (Line.HighNote < 0) or (Beat < Line.Note[0].Start) then
-    begin
-      // nothing of this track was sung yet
-      if (LineIndex = 0) then
-        Continue;
-      Dec(LineIndex);
-      Line := @CurrentSong.Lines[CP].Line[LineIndex];
-      if (Line.HighNote < 0) or (Beat < Line.Note[0].Start) then
-        Continue;
-    end;
-
-    // the line has started; it is active until its end beat (exclusive),
-    // an active line is preferred over one that has ended
-    LineEnd := LineEndBeat(Line^);
-    Candidate[CP] := LineIndex;
-    if (Beat < LineEnd) then
-      CandidateDistance[CP] := 0
-    else
-      CandidateDistance[CP] := Beat - LineEnd + 1;
-
-    if (CandidateDistance[CP] < BestDistance) then
+    Candidate[CP] := MarkLineAt(CP, Beat, CandidateDistance[CP]);
+    if (Candidate[CP] >= 0) and (CandidateDistance[CP] < BestDistance) then
       BestDistance := CandidateDistance[CP];
   end;
 
@@ -1568,11 +1572,15 @@ begin
       Players[I].Name := PlayerNames[I + 1]
     else
       Players[I].Name := '';
-    // the same level the scoring uses, see NewNote
+    // the hit rule of NewNote: the tone range comes from the player's level
+    // in normal mode and from the difficulty in the other modes, the player
+    // level 3 makes every compared note a hit in every mode
     if (ScreenSong.Mode = smNormal) then
       Players[I].Level := Ini.PlayerLevel[I]
     else
       Players[I].Level := Ini.Difficulty;
+    Players[I].ToneRange := 2 - Players[I].Level;
+    Players[I].ForcedHits := (Ini.PlayerLevel[I] = 3);
   end;
   SingFeedback.FinishSong(CurrentSong, Players);
 end;
