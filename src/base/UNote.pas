@@ -356,8 +356,9 @@ end;
 
 { Returns the chart note of track CP active on Beat (freestyle notes
   included) or nil, for the sing feedback pitch log. The detection lags
-  behind the displayed line, so all lines up to SentenceMax are searched,
-  backwards until a line (its latest note end) ends before Beat. }
+  behind the displayed line, so all lines up to SentenceMax are searched
+  backwards; lines that have ended (their latest note end) are skipped, since
+  with corrupt line breaks an earlier line can still be running. }
 function FindFeedbackFragment(CP, SentenceMax, Beat: integer): PLineFragment;
 var
   SentenceIndex: integer;
@@ -368,8 +369,10 @@ begin
   begin
     with CurrentSong.Lines[CP].Line[SentenceIndex] do
     begin
-      if (HighNote >= 0) and (LineEndBeat(CurrentSong.Lines[CP].Line[SentenceIndex]) <= Beat) then
-        Exit;
+      // a line that has ended is skipped, not taken as the end of the search: with corrupt line
+      // breaks an earlier line can still be running (the search is bounded by the song's lines)
+      if (HighNote < 0) or (LineEndBeat(CurrentSong.Lines[CP].Line[SentenceIndex]) <= Beat) then
+        Continue;
       for NoteIndex := 0 to HighNote do
       begin
         if (Note[NoteIndex].Length > 0) and (Note[NoteIndex].Start <= Beat) and
