@@ -102,6 +102,81 @@ VocalsInput=Off
   notes match the original singing. Songs without the tag still use the
   microphones.
 
+## Sing feedback
+
+Generated charts are not always right. While singing, the players can
+report what they hear, and the game records it for the tool that made
+the chart. Only pitch numbers are stored, never audio.
+
+* Press **M** in the sing screen to mark the line that is being sung as
+  wrong ("this line is not right"). A short message confirms the mark.
+  Before the first note of a line, the line just sung is marked instead,
+  as the key is usually pressed right after hearing it. Pressing M again
+  for the same line adds nothing. In duets, the line of the track that is
+  singing is marked (both lines if both tracks sing); if neither is
+  singing, the line that ended last. Marks also work in medley and party
+  modes and while the game is paused.
+* While singing, the game logs the detected pitch of every player on
+  every beat, together with the note of the chart on that beat.
+
+When a song ends (also when it is left with Escape, when a medley
+moves on to the next song, or when the game is closed during the song),
+one file per song is written to the `feedback` folder in the game's
+user data folder (next to `screenshots`). Nothing is written if nobody
+sang and no line was marked. Restarting a song with R drops what was
+recorded for it. The file name is the time stamp followed by artist and
+title, e.g. `20261204_201500_Artist_-_Title.json`; it is written to a
+temporary `.json.tmp` file first and renamed when complete. Its fields:
+
+* `schema` (currently 1), `game` (version), `created` (local time).
+* `song`: `artist`, `title`, `file` (full path of the song file), `md5`,
+  `bpm` and `gap` as used by the game: a beat starts at `gap / 1000 +
+  beat * 60 / bpm` seconds (`bpm` is four times the value in the song
+  file), `duet`, and `trackParts`: the chart part (1 for `P1`, 2 for
+  `P2`) sung on each track, e.g. `[2, 1]` when the duet parts were
+  swapped in the song menu (`[1]` for songs that are no duets).
+  `md5` is the value the game uses for its scores: on Windows a digest
+  of the body lines of the song file (notes, line breaks, part markers)
+  as the parser read them, not of the whole file, `unknown` on other systems. It is not
+  comparable to a digest of the file and not meant to identify a chart.
+* `source`: `microphone`, or `vocals` when the developer option
+  `VocalsInput` analyzed the song's `#VOCALS` track instead.
+* `players`: per player `index`, `name`, `level` (the difficulty that
+  sets the tolerated tone range: the player's level in normal mode, the
+  game difficulty in party and medley modes; 0 easy, 1 medium, 2 hard,
+  3 training), `toneRange` (the tolerated distance in halftones,
+  `2 - level`) and `forcedHits` (true for a player with level 3
+  (training), whose every compared note counts as hit in every mode, so
+  `hit` says nothing about the pitch).
+* `markLines` and `marks`: per mark the song `time` in seconds, the
+  `beat` when the key was pressed, the `track` (0 or 1 in duets),
+  the `line` index, `startBeat` and `endBeat` of the line's notes and
+  the line's lyric `text`.
+* `pitchLog` and `beats`: one array per beat and player with the fields
+  named in `beatFields`: `[beat, player, track, toneAbs, chartTone,
+  noteType, hit]`. `toneAbs` is the detected tone before it is moved to
+  the octave of the note (MIDI note = `toneAbs + toneAbsMidiOffset`,
+  i.e. + 36), `-1` if no tone was detected. `chartTone` and `noteType`
+  (`normal`, `golden`, `freestyle`, `rap`, `rapgolden`) describe the
+  chart note on that beat (MIDI note = `chartTone +
+  chartToneMidiOffset`, i.e. + 60), both `null` if there is none. `hit`
+  is 1 if the beat was scored as hit on any note. If notes overlap, the
+  first note that was hit is given, else the last note the tone was
+  compared with; with no tone, the note the scoring would use, else a
+  freestyle note. `beat` is the chart beat the
+  detection was scored against (the game analyzes each beat a little
+  later to make up for the microphone latency). Beats without a
+  detected tone and without a chart note are left out.
+
+Both parts can be switched off in `config.ini`; with both off nothing is
+recorded or written:
+
+```ini
+[Feedback]
+MarkLines=On
+PitchLog=On
+```
+
 ## Support and contact
 Visit our [official website](https://ultrastar-es.org) where you can find tutorials, songs, contests and more
 
