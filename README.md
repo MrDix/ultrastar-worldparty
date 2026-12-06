@@ -89,10 +89,17 @@ once it has finished and the main menu is shown.
 the lyrics, both while singing and while the song is paused (**P** or
 **Space**):
 
-* **Right** jumps to the start of the next line.
-* **Left** jumps back to the start of the current line; within the first
-  second of a line (for example when pressed again right after a jump) it
-  goes to the line before.
+A line starts with its first sung note; in duets the lines of both parts
+count.
+
+* **Right** jumps to the start of the next line that has not started yet
+  (also from the intro to the first line).
+* **Left** jumps back to the start of the current line, the last one
+  that has started; within the first second of a line (for example when
+  pressed again right after a jump) it goes to the line before. Before
+  the first line it does nothing.
+* A jump never goes before the start of the song (`#START`); if that
+  leaves nothing to jump, the key does nothing.
 
 This is meant for practicing a part of a song. Once a jump was made, the
 score is not saved in the highscores and cannot be uploaded; lines that
