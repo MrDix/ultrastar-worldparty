@@ -85,6 +85,7 @@ type
     StartNote:     TPos;
 
     procedure LoadNextSong();
+    procedure RefreshLines();
 
     procedure SongError();
 
@@ -127,6 +128,8 @@ type
     //use pause
     SungPaused: boolean;
 
+    //jumped to another line of the song, so the score is not comparable
+    SongSeeked: boolean;
     // the score was detected from the vocals track of the song (developer
     // mode), it is neither saved nor sent
     ScoredFromVocals: boolean;
@@ -190,6 +193,7 @@ type
     procedure Finish; virtual;
     procedure WriteSingFeedback();
     procedure Pause; // toggle pause
+    procedure SeekLine(Forward: boolean); // jump to the previous or next line
     procedure UpdateMedleyStats(medley_end: boolean);
     procedure OnSentenceEnd(CP: integer; SentenceIndex: cardinal);     // for linebonus + singbar
     procedure OnSentenceChange(CP: integer; SentenceIndex: cardinal);  // for golden notes
@@ -260,6 +264,7 @@ begin
         AudioPlayback.SetPosition(CurrentSong.Start);
         if (Assigned(fCurrentVideo)) then
            fCurrentVideo.Position := CurrentSong.VideoGAP + CurrentSong.Start;// + (CurrentSong.gap / 1000.0 - 5.0);
+        SongSeeked := false;
         Scores.KillAllPopUps;
         // setup score manager
         Scores.ClearPlayers; // clear old player values
@@ -277,17 +282,8 @@ begin
         // the song starts again, drop its feedback like the scores
         SingFeedback.Clear();
 
-        // start again at the first line, Sing() only moves the current
-        // line forward
-        for i1 := 0 to High(CurrentSong.Lines) do
-          CurrentSong.Lines[i1].Current := 0;
-        for i1 := 0 to High(Player) do
-        begin
-          Player[i1].LengthNote := 0;
-          Player[i1].HighNote := -1;
-          SetLength(Player[i1].Note, 0);
-        end;
-        InitLyrics();
+        // the lines and lyrics at the start of the song, the players' notes
+        RefreshLines();
 
         Scores.Init;
         Exit;
@@ -422,6 +418,12 @@ begin
         AudioPlayback.PlaySound(SoundLib.Back);
       end;
 
+      // jump to the previous or next line of the lyrics
+      SDLK_LEFT:
+        SeekLine(false);
+      SDLK_RIGHT:
+        SeekLine(true);
+
       SDLK_TAB: // change visualization preset
       begin
         if fShowVisualization then
@@ -468,6 +470,154 @@ begin
       fCurrentVideo.Pause;
 
     Paused := false;
+  end;
+end;
+
+procedure TScreenSingController.SeekLine(Forward: boolean);
+const
+  // going back within this time after the start of a line jumps to the line
+  // before it, otherwise to the start of the current line
+  BackThreshold = 1.0;
+  // lands safely behind the start beat of the line despite rounding
+  BeatOffset = 0.01;
+  // a target closer than this to the current time is no jump
+  MinJump = 0.005;
+var
+  CurrentTime, LineTime, Target: real;
+  NextStart, CurrentStart, PreviousStart: real;
+  HasNext, HasCurrent, HasPrevious: boolean;
+  CP, MaxCP, I: integer;
+
+  // time of the first sung note of a line; false for lines without notes
+  // and lines behind the end of the song (#END), which are never sung
+  function SungLineStart(Track, Index: integer; out Time: real): boolean;
+  begin
+    Result := false;
+    Time := 0;
+    if (Length(CurrentSong.Lines[Track].Line[Index].Note) = 0) then
+      Exit;
+    Time := GetTimeFromBeat(CurrentSong.Lines[Track].Line[Index].Note[0].Start);
+    if (CurrentSong.Finish > 0) and (Time * 1000 >= CurrentSong.Finish) then
+      Exit;
+    Result := true;
+  end;
+
+begin
+  // jumping would distort the result of a competition or medley
+  if not (ScreenSong.Mode in [smNormal, smPlaylistRandom]) then
+    Exit;
+
+  MaxCP := 0;
+  if (CurrentSong.isDuet) and (PlayersPlay <> 1) then
+    MaxCP := 1;
+
+  // the lines of both duet tracks form one sequence of line starts
+  CurrentTime := LyricsState.GetCurrentTime();
+  NextStart := 0;
+  CurrentStart := 0;
+  HasNext := false;
+  HasCurrent := false;
+  for CP := 0 to MaxCP do
+    for I := 0 to CurrentSong.Lines[CP].High do
+    begin
+      if not SungLineStart(CP, I, LineTime) then
+        Continue;
+
+      if (LineTime > CurrentTime) then
+      begin
+        // the next line is the first one that has not started yet
+        if not HasNext or (LineTime < NextStart) then
+        begin
+          NextStart := LineTime;
+          HasNext := true;
+        end;
+      end
+      else if not HasCurrent or (LineTime > CurrentStart) then
+      begin
+        // the current line is the last one that has started
+        CurrentStart := LineTime;
+        HasCurrent := true;
+      end;
+    end;
+
+  if Forward then
+  begin
+    if not HasNext then
+      Exit;
+    Target := NextStart;
+  end
+  else
+  begin
+    // before the first line there is nothing to go back to
+    if not HasCurrent then
+      Exit;
+    Target := CurrentStart;
+
+    // within the first second of a line go to the line before it
+    if (CurrentTime - CurrentStart < BackThreshold) then
+    begin
+      PreviousStart := 0;
+      HasPrevious := false;
+      for CP := 0 to MaxCP do
+        for I := 0 to CurrentSong.Lines[CP].High do
+          if SungLineStart(CP, I, LineTime) and (LineTime < CurrentStart) and
+             (not HasPrevious or (LineTime > PreviousStart)) then
+          begin
+            PreviousStart := LineTime;
+            HasPrevious := true;
+          end;
+      if HasPrevious then
+        Target := PreviousStart;
+    end;
+  end;
+
+  // never jump before the start of the song (#START)
+  Target := Max(CurrentSong.Start, Target + BeatOffset * 60 / CurrentSong.BPM);
+  // e.g. going back while standing at #START
+  if (Abs(Target - CurrentTime) < MinJump) then
+    Exit;
+  SongSeeked := true;
+
+  // move the lyrics first, the music may synchronize to them
+  LyricsState.SetCurrentTime(Target);
+  AudioPlayback.SetPosition(Target);
+  // the visualization uses the position to pick a preset, so only move a video
+  if (Assigned(fCurrentVideo)) and (fCurrentVideo = fVideoClip) then
+    fCurrentVideo.Position := CurrentSong.VideoGAP + Target;
+
+  Scores.KillAllPopUps;
+  RefreshLines();
+  // the sing feedback keeps what was recorded, see README
+  SingFeedback.NoteSeek();
+end;
+
+// Selects the lines at the current lyrics time after the time was set to
+// another position of the song (line seek, restart): the current lines, the
+// lyrics, the golden note effects and the players' notes of the line
+procedure TScreenSingController.RefreshLines();
+var
+  CP, MaxCP, I: integer;
+begin
+  MaxCP := 0;
+  if (CurrentSong.isDuet) and (PlayersPlay <> 1) then
+    MaxCP := 1;
+
+  LyricsState.UpdateBeats();
+
+  // the lyrics only move forward, so refill them from the current line on
+  Lyrics.Clear(CurrentSong.BPM);
+  LyricsDuetP1.Clear(CurrentSong.BPM);
+  LyricsDuetP2.Clear(CurrentSong.BPM);
+
+  for CP := 0 to MaxCP do
+  begin
+    CurrentSong.Lines[CP].Current := 0;
+    for I := 0 to CurrentSong.Lines[CP].High do
+    begin
+      if LyricsState.CurrentBeat >= CurrentSong.Lines[CP].Line[I].Start then
+        CurrentSong.Lines[CP].Current := I;
+    end;
+    NewSentence(CP, Self);
   end;
 end;
 
@@ -525,6 +675,7 @@ begin
   //the song was sung to the end
   SungToEnd := false;
   SungPaused := false;
+  SongSeeked := false;
   ScoredFromVocals := false;
   MicWarningShown := false;
 
@@ -1329,7 +1480,7 @@ begin
   AudioPlayback.SetSyncSource(nil);
 
   if (ScreenSong.Mode = smNormal) and (SungPaused = false) and (SungToEnd) and
-     (not ScoredFromVocals) and (Length(DllMan.Websites) > 0) then
+     (not SongSeeked) and (not ScoredFromVocals) and (Length(DllMan.Websites) > 0) then
   begin
     AutoSendScore;
     AutoSaveScore;

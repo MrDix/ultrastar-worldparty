@@ -82,6 +82,7 @@ type
       fBeats:       array of TFeedbackBeat;
       fBeatCount:   integer;
       fVoicedCount: integer; // number of logged beats with a valid tone
+      fSeekCount:   integer; // jumps to another line (line seek)
 
       procedure WriteFile(Song: TSong; const Players: array of TFeedbackPlayer);
     public
@@ -90,6 +91,8 @@ type
       procedure StartSong(FromVocals, PartsSwapped: boolean);
       { Drops everything recorded for the current song (song restarted). }
       procedure Clear();
+      { Counts a jump to another line; the recorded data is kept. }
+      procedure NoteSeek();
       { Marks a line as wrong. Returns false if the line is already marked or
         marking is switched off. }
       function MarkLine(Track, LineIndex, Beat: integer; Time: real; const Line: TLine): boolean;
@@ -184,6 +187,13 @@ begin
   SetLength(fBeats, 0);
   fBeatCount := 0;
   fVoicedCount := 0;
+  fSeekCount := 0;
+end;
+
+procedure TSingFeedback.NoteSeek();
+begin
+  if (fRecording) then
+    Inc(fSeekCount);
 end;
 
 function TSingFeedback.MarkLine(Track, LineIndex, Beat: integer; Time: real; const Line: TLine): boolean;
@@ -411,6 +421,8 @@ begin
       Put('  "source": "vocals",' + LineEnding)
     else
       Put('  "source": "microphone",' + LineEnding);
+    // after a jump between lines, beats can be logged more than once
+    Put('  "lineSeeks": ' + IntToStr(fSeekCount) + ',' + LineEnding);
 
     Put('  "players": [');
     for Index := 0 to High(Players) do

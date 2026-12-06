@@ -151,9 +151,10 @@ begin
     PMax := 5;
   for I := 0 to PMax do
   begin
+    // a song with jumps between its lines does not give a comparable score,
     // scores from the vocals track of the song (developer mode) are not saved
     if (Round(Player[I].ScoreTotalInt) > 0) and (ScreenSing.SungToEnd) and
-       (not ScreenSing.ScoredFromVocals) then
+       (not ScreenSing.SongSeeked) and (not ScreenSing.ScoredFromVocals) then
     begin
       DataBase.AddScore(CurrentSong, Ini.PlayerLevel[I], Ini.Name[I], Round(Player[I].ScoreTotalInt));
       sung:=true;

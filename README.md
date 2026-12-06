@@ -83,6 +83,30 @@ once it has finished and the main menu is shown.
 * The song menu also offers a source filter (all / standard / dynamic
   songs) to limit the shown songs to one kind of directory.
 
+## Jumping between lines while singing
+
+**Cursor left** and **cursor right** jump to the previous or next line of
+the lyrics, both while singing and while the song is paused (**P** or
+**Space**):
+
+A line starts with its first sung note; in duets the lines of both parts
+count.
+
+* **Right** jumps to the start of the next line that has not started yet
+  (also from the intro to the first line).
+* **Left** jumps back to the start of the current line, the last one
+  that has started; within the first second of a line (for example when
+  pressed again right after a jump) it goes to the line before. Before
+  the first line it does nothing.
+* A jump never goes before the start of the song (`#START`); if that
+  leaves nothing to jump, the key does nothing.
+
+This is meant for practicing a part of a song. Once a jump was made, the
+score is not saved in the highscores and cannot be uploaded; lines that
+are sung again count again, so the shown score is only a rough guide.
+Restarting the song with **R** makes it count normally again. The keys
+do nothing in party modes and medleys.
+
 ## Developer mode
 
 Some options are meant for checking songs rather than for playing and
@@ -124,7 +148,9 @@ moves on to the next song, or when the game is closed during the song),
 one file per song is written to the `feedback` folder in the game's
 user data folder (next to `screenshots`). Nothing is written if nobody
 sang and no line was marked. Restarting a song with R drops what was
-recorded for it. The file name is the time stamp followed by artist and
+recorded for it. Jumping between lines with the cursor keys keeps it:
+lines that are sung again add their beats again, with the same beat
+numbers, and a line is still marked only once. The file name is the time stamp followed by artist and
 title, e.g. `20261204_201500_Artist_-_Title.json`; it is written to a
 temporary `.json.tmp` file first and renamed when complete. Its fields:
 
@@ -141,6 +167,8 @@ temporary `.json.tmp` file first and renamed when complete. Its fields:
   comparable to a digest of the file and not meant to identify a chart.
 * `source`: `microphone`, or `vocals` when the developer option
   `VocalsInput` analyzed the song's `#VOCALS` track instead.
+* `lineSeeks`: the number of jumps between lines; when it is not 0,
+  `beats` can hold the same beat more than once.
 * `players`: per player `index`, `name`, `level` (the difficulty that
   sets the tolerated tone range: the player's level in normal mode, the
   game difficulty in party and medley modes; 0 easy, 1 medium, 2 hard,
