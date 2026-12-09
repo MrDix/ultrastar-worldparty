@@ -1072,6 +1072,23 @@ const
 type
   TMarksLockResult = (mlrLocked, mlrBusy, mlrUnavailable);
 
+{$IFDEF MSWINDOWS}
+{ True if a file can be created in the folder (a probe file of its own
+  name, deleted again at once). }
+function FolderWritable(const Folder: IPath): boolean;
+var
+  Probe:  IPath;
+  Handle: THandle;
+begin
+  Probe := Folder.Append('marks_probe_' + IntToStr(GetProcessID()) + '_' + IntToStr(GetTickCount64()) + '.tmp');
+  Handle := CreateFileW(PWideChar(Probe.ToWide()), GENERIC_WRITE, 0, nil, CREATE_NEW,
+      FILE_ATTRIBUTE_NORMAL or FILE_FLAG_DELETE_ON_CLOSE, 0);
+  Result := (Handle <> INVALID_HANDLE_VALUE);
+  if (Result) then
+    CloseHandle(Handle);
+end;
+{$ENDIF}
+
 { Takes the lock that all game instances use before they read the
   revisions and write the marks of a song (in both folders): the file
   LockFile, opened exclusively; on Windows it is deleted when it is closed.
@@ -1097,8 +1114,13 @@ begin
       Exit;
     end;
     Error := GetLastError();
-    // only a lock held by another writer is worth waiting for
-    if (Error <> ERROR_SHARING_VIOLATION) and (Error <> ERROR_LOCK_VIOLATION) then
+    // the place counts as unusable only if that is proven: a missing
+    // folder, write-protected media, or access denied in a folder where no
+    // file can be created; anything else (e.g. a lock file another writer
+    // holds, or one a scanner keeps open while it is being deleted) is
+    // waited for, so two writers never take locks in different places
+    if (Error = ERROR_PATH_NOT_FOUND) or (Error = ERROR_WRITE_PROTECT) or
+       ((Error = ERROR_ACCESS_DENIED) and not FolderWritable(LockFile.GetPath())) then
     begin
       Result := mlrUnavailable;
       Exit;
