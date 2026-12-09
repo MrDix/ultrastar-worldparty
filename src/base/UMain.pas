@@ -513,8 +513,9 @@ begin
             KeyCharUnicode:=0;
             if (Event.type_ = SDL_TEXTINPUT) then
             begin
+              // committed text is text: no modifier keys belong to it
               UCommon.KeyEventText := UTF8String(PAnsiChar(@Event.text.text[0]));
-              UCommon.KeyEventModifiers := SDL_GetModState();
+              UCommon.KeyEventModifiers := 0;
             end
             else
             begin

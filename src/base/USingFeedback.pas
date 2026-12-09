@@ -141,6 +141,7 @@ type
       procedure LoadMarks();
       function ReadMarksFile(const FileName: IPath): boolean;
       function WriteMarksFile(): boolean;
+      procedure RefreshRevision(const FileName: IPath);
       function RemoveMarksFiles(const SongFile, Fallback: IPath; SongBlocked, FallbackBlocked: boolean;
           const Data: UTF8String; out Target: IPath): boolean;
       function MarksJson(): UTF8String;
@@ -893,7 +894,8 @@ begin
   Result := Result + '  "schema": ' + IntToStr(FEEDBACK_SCHEMA) + ',' + LineEnding;
   Result := Result + '  "kind": "marks",' + LineEnding;
   // counts up with every write and decides between two copies first, so a
-  // newer file wins even if the clock went back
+  // newer file wins even if the clock went back (WriteMarksFile raised
+  // fRevision to the highest revision of both copies just before)
   Inc(fRevision);
   Result := Result + '  "revision": ' + IntToStr(fRevision) + ',' + LineEnding;
   Result := Result + '  "game": ' + JsonString(USWPVersionStr()) + ',' + LineEnding;
@@ -1040,6 +1042,18 @@ begin
   end;
 end;
 
+{ Raises fRevision to the revision of the file, if it is a valid marks
+  file with a higher one. }
+procedure TSingFeedback.RefreshRevision(const FileName: IPath);
+var
+  Modified, ModifiedUtc: UTF8String;
+  Revision:              integer;
+begin
+  if FileName.IsSet and FileName.IsFile() and
+     PeekMarksFile(FileName, Modified, ModifiedUtc, Revision) and (Revision > fRevision) then
+    fRevision := Revision;
+end;
+
 function TSingFeedback.WriteMarksFile(): boolean;
 var
   Data:            UTF8String;
@@ -1066,9 +1080,13 @@ begin
   Result := false;
   if (fSong = nil) then
     Exit;
-  Data := MarksJson();
   SongFile := SongMarksFile();
   Fallback := FallbackMarksFile();
+  // the revision must outrank both copies as they are now, also if another
+  // game instance wrote one of them since the song started
+  RefreshRevision(SongFile);
+  RefreshRevision(Fallback);
+  Data := MarksJson();
 
   // unreadable marks files are kept under another name; one that cannot be
   // moved aside is never written over

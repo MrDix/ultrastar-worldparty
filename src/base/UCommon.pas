@@ -125,9 +125,10 @@ function ParseResolutionString(const ResolutionString: string; out x, y: integer
 function BuildResolutionString(x,y: integer): string;
 
 var
-  // the key event the main loop is dispatching: the modifier keys held when
-  // the key was pressed (not when the event is handled), and for text
-  // input the whole text, which can be more than one character (IME)
+  // the key event the main loop is dispatching: for a key press the
+  // modifier keys held when the key was pressed (not when the event is
+  // handled), for text input 0 and the whole text, which can be more than
+  // one character (IME)
   KeyEventModifiers: word = 0;
   KeyEventText: UTF8String = '';
 

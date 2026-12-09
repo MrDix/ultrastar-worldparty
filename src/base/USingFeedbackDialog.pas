@@ -322,7 +322,18 @@ begin
   AppendLine(Lines, Line);
 end;
 
-{ The printable characters of Text, others are dropped. }
+{ True for a character that can go into the comment: any code point
+  except control characters (C0, DEL, C1), the line and paragraph
+  separators and surrogates. Unlike
+  IsPrintableChar it keeps characters beyond U+FFFF (e.g. U+20000). }
+function IsCommentChar(Ch: UCS4Char): boolean;
+begin
+  Result := (Ch >= $20) and not ((Ch >= $7F) and (Ch <= $9F)) and
+      (Ch <> $2028) and (Ch <> $2029) and not ((Ch >= $D800) and (Ch <= $DFFF));
+end;
+
+{ The characters of Text that can go into the comment, others are
+  dropped. }
 function PrintableText(const Text: UTF8String): UTF8String;
 var
   Chars: UCS4String;
@@ -332,7 +343,7 @@ begin
   Chars := UTF8ToUCS4String(Text);
   // the last element of a UCS4String is the terminating 0
   for Index := 0 to High(Chars) - 1 do
-    if IsPrintableChar(Chars[Index]) then
+    if IsCommentChar(Chars[Index]) then
       Result := Result + UCS4ToUTF8String(Chars[Index]);
 end;
 
@@ -503,17 +514,15 @@ begin
   Ctrl := ((Modifiers and KMOD_CTRL) <> 0) and ((Modifiers and KMOD_ALT) = 0);
   Shift := (Modifiers and KMOD_SHIFT) <> 0;
 
-  // typed text (digits included) always goes into the comment, all of it
-  // when an input method commits several characters at once
+  // committed text (digits included) always goes into the comment, all of
+  // it when an input method commits several characters at once; modifier
+  // keys play no part, they only matter for key presses
   if (CharCode <> 0) then
   begin
-    if not Ctrl then
-    begin
-      if (KeyEventText <> '') then
-        AddText(PrintableText(KeyEventText))
-      else if IsPrintableChar(CharCode) then
-        AddText(UCS4ToUTF8String(CharCode));
-    end;
+    if (KeyEventText <> '') then
+      AddText(PrintableText(KeyEventText))
+    else if IsCommentChar(CharCode) then
+      AddText(UCS4ToUTF8String(CharCode));
     Exit;
   end;
 

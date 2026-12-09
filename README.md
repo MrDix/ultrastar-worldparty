@@ -279,7 +279,9 @@ that are sung again add their beats again, with the same beat numbers.
 ```
 
 * `revision`: counts up with every write; a write uses one more than the
-  highest revision of both copies, so the copy written last is read even
+  highest revision of both copies as they are right before the write
+  (also if another game instance wrote one meanwhile), so the copy
+  written last is read even
   if the clock was set back in between (e.g. a file without marks that
   replaces the last mark outranks a copy that could not be deleted).
 * `created` / `modified`: local time (ISO 8601) of the file and, per
