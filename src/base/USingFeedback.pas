@@ -549,6 +549,28 @@ begin
       '_' + PathDigest + MARKS_FILE_SUFFIX);
 end;
 
+{ True if the file holds a JSON object, i.e. it can be read as marks. }
+function MarksFileReadable(const FileName: IPath): boolean;
+var
+  Data: RawByteString;
+  Root: TJSONData;
+begin
+  Result := false;
+  if not ReadWholeFile(FileName, Data) then
+    Exit;
+  try
+    Root := GetJSON(Data);
+    try
+      Result := (Root <> nil) and (Root.JSONType = jtObject);
+    finally
+      Root.Free;
+    end;
+  except
+    on E: Exception do
+      Result := false;
+  end;
+end;
+
 procedure TSingFeedback.LoadMarks();
 var
   Candidates: array [0..1] of IPath;
@@ -556,6 +578,7 @@ var
   Count:      integer;
   Index:      integer;
   FileName:   IPath;
+  Loaded:     boolean;
 begin
   if (fSong = nil) then
     Exit;
@@ -593,16 +616,24 @@ begin
     Candidates[1] := FileName;
   end;
 
+  Loaded := false;
   for Index := 0 to Count - 1 do
   begin
-    if ReadMarksFile(Candidates[Index]) then
+    if (not Loaded) and ReadMarksFile(Candidates[Index]) then
     begin
+      Loaded := true;
       fMarksFile := Candidates[Index];
       Log.LogStatus('Sing feedback marks read from ' + Candidates[Index].ToNative, 'TSingFeedback.LoadMarks');
-      Exit;
+      Continue;
     end;
+    // the other file is only checked: if it cannot be read either, it is
+    // kept as well (a later save moves it aside instead of replacing or
+    // deleting it)
+    if (Loaded) and MarksFileReadable(Candidates[Index]) then
+      Continue;
     // do not overwrite what could not be read, it is moved aside on save
-    ClearMarkData();
+    if (not Loaded) then
+      ClearMarkData();
     SetLength(fBrokenFiles, Length(fBrokenFiles) + 1);
     fBrokenFiles[High(fBrokenFiles)] := Candidates[Index];
     Log.LogWarn('Could not read the sing feedback marks in ' + Candidates[Index].ToNative, 'TSingFeedback.LoadMarks');
@@ -1248,7 +1279,10 @@ begin
 
     Put('  "pitchLog": ' + JsonBool(fPitchLog) + ',' + LineEnding);
     Put('  "toneAbsMidiOffset": 36,' + LineEnding);
-    Put('  "chartToneMidiOffset": 60,' + LineEnding);
+    // the chart tool's convention: tone 0 = C3 = MIDI 48, which puts the
+    // chart on the scale of the detected tones; the game itself only
+    // compares the tone within the octave
+    Put('  "chartToneMidiOffset": 48,' + LineEnding);
     Put('  "beatFields": ["beat", "player", "track", "toneAbs", "chartTone", "noteType", "hit"],' + LineEnding);
     Put('  "beats": [');
     for Index := 0 to fBeatCount - 1 do

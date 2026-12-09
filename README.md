@@ -315,7 +315,14 @@ that are sung again add their beats again, with the same beat numbers.
   i.e. + 36), `-1` if no tone was detected. `chartTone` and `noteType`
   (`normal`, `golden`, `freestyle`, `rap`, `rapgolden`) describe the
   chart note on that beat (MIDI note = `chartTone +
-  chartToneMidiOffset`, i.e. + 60), both `null` if there is none. `hit`
+  chartToneMidiOffset`, i.e. + 48: tone 0 is C3), both `null` if there is
+  none. The game itself does not fix the octave of a chart tone: it only
+  compares the tone within the octave (the detected tone is moved to the
+  octave of the note), and tone 0 is a C either way. The offset 48 follows
+  the convention of the tool that generates the charts (MIDI note = tone +
+  48); with it, a correctly sung note has `toneAbs + 36 = chartTone + 48`.
+  Some editors play tone 0 as MIDI 60 (C4); for charts made that way the
+  offset is 60. `hit`
   is 1 if the beat was scored as hit on any note. If notes overlap, the
   first note that was hit is given, else the last note the tone was
   compared with; with no tone, the note the scoring would use, else a
