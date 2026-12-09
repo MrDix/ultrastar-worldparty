@@ -121,6 +121,8 @@ type
       fPreviousCharts: TJSONArray; // marks of older versions of the chart, kept as read
       fMarksCreated:   UTF8String;
       fRevision:       integer; // highest "revision" of the marks files, raised on every write
+      fKnownRevision:  integer; // revision of the marks in memory (read or last written)
+      fConflictFile:   IPath;   // newer marks written by another instance, read after a refused write
       fMarksFile:      IPath; // where the marks were loaded from or last written to
       fBrokenFiles:    IPathDynArray; // marks files that could not be read, moved aside on save
       fLineCounts:     array [0..1] of integer; // lines per track as loaded (medleys cut the lines)
@@ -141,7 +143,8 @@ type
       procedure LoadMarks();
       function ReadMarksFile(const FileName: IPath): boolean;
       function WriteMarksFile(): boolean;
-      procedure RefreshRevision(const FileName: IPath);
+      function WriteMarksFileLocked(): boolean;
+      procedure AfterFailedWrite();
       function RemoveMarksFiles(const SongFile, Fallback: IPath; SongBlocked, FallbackBlocked: boolean;
           const Data: UTF8String; out Target: IPath): boolean;
       function MarksJson(): UTF8String;
@@ -225,6 +228,7 @@ uses
   Windows,
   {$ENDIF}
   Classes,
+  Math,
   jsonparser,
   MD5,
   UConfig,
@@ -504,6 +508,8 @@ procedure TSingFeedback.ClearComments();
 begin
   fBatchActive := false;
   fRevision := 0;
+  fKnownRevision := 0;
+  fConflictFile := PATH_NONE;
   ClearMarkData();
   SetLength(fBrokenFiles, 0);
 end;
@@ -708,6 +714,9 @@ begin
   for Index := 0 to Count - 1 do
     if (not Valid[Index]) then
       AddBroken(Index);
+  // the marks in memory are as new as the newest valid copy (it is read
+  // below, as the revision is compared first)
+  fKnownRevision := fRevision;
 
   for Attempt := 1 to Count do
   begin
@@ -894,8 +903,8 @@ begin
   Result := Result + '  "schema": ' + IntToStr(FEEDBACK_SCHEMA) + ',' + LineEnding;
   Result := Result + '  "kind": "marks",' + LineEnding;
   // counts up with every write and decides between two copies first, so a
-  // newer file wins even if the clock went back (WriteMarksFile raised
-  // fRevision to the highest revision of both copies just before)
+  // newer file wins even if the clock went back (WriteMarksFile checked
+  // under the lock that no copy is newer than the marks in memory)
   Inc(fRevision);
   Result := Result + '  "revision": ' + IntToStr(fRevision) + ',' + LineEnding;
   Result := Result + '  "game": ' + JsonString(USWPVersionStr()) + ',' + LineEnding;
@@ -1042,19 +1051,132 @@ begin
   end;
 end;
 
-{ Raises fRevision to the revision of the file, if it is a valid marks
-  file with a higher one. }
-procedure TSingFeedback.RefreshRevision(const FileName: IPath);
+{ The revision of a valid marks file, 0 if there is none or it is not
+  valid. }
+function MarksFileRevision(const FileName: IPath): integer;
 var
   Modified, ModifiedUtc: UTF8String;
-  Revision:              integer;
 begin
-  if FileName.IsSet and FileName.IsFile() and
-     PeekMarksFile(FileName, Modified, ModifiedUtc, Revision) and (Revision > fRevision) then
-    fRevision := Revision;
+  if not (FileName.IsSet and FileName.IsFile() and
+          PeekMarksFile(FileName, Modified, ModifiedUtc, Result)) then
+    Result := 0;
 end;
 
+type
+  TMarksLock = THandle;
+
+const
+  MARKS_LOCK_TIMEOUT = 1000; // milliseconds to wait for another writer
+  MARKS_LOCK_RETRY = 50;
+
+{ Takes the lock that all game instances use before they read the
+  revisions and write the marks of a song (in both folders): a file in the
+  user data folder, named after the digest of the song file path, opened
+  exclusively. On Windows it is deleted when it is closed. Waits up to
+  MARKS_LOCK_TIMEOUT for another writer; false if the lock cannot be had. }
+function AcquireMarksLock(const LockFile: IPath; out Lock: TMarksLock): boolean;
+var
+  Waited: integer;
+begin
+  Result := false;
+  Lock := TMarksLock(-1);
+  if not (FeedbackPath.IsDirectory or FeedbackPath.CreateDirectory(true)) then
+    Exit;
+  Waited := 0;
+  repeat
+    {$IFDEF MSWINDOWS}
+    Lock := CreateFileW(PWideChar(LockFile.ToWide()), GENERIC_READ or GENERIC_WRITE, 0, nil,
+        OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL or FILE_FLAG_DELETE_ON_CLOSE, 0);
+    Result := (Lock <> INVALID_HANDLE_VALUE);
+    {$ELSE}
+    // the file stays: removing it could let two writers lock two files
+    if not LockFile.Exists() then
+      FileClose(FileCreate(LockFile.ToNative()));
+    Lock := FileOpen(LockFile.ToNative(), fmOpenReadWrite or fmShareExclusive);
+    Result := (Lock <> TMarksLock(-1));
+    {$ENDIF}
+    if (Result) or (Waited >= MARKS_LOCK_TIMEOUT) then
+      Break;
+    Sleep(MARKS_LOCK_RETRY);
+    Inc(Waited, MARKS_LOCK_RETRY);
+  until false;
+end;
+
+procedure ReleaseMarksLock(Lock: TMarksLock);
+begin
+  {$IFDEF MSWINDOWS}
+  CloseHandle(Lock);
+  {$ELSE}
+  FileClose(Lock);
+  {$ENDIF}
+end;
+
+{ Writes the marks under the lock of the song (see AcquireMarksLock). The
+  revisions of both copies are read again under the lock: if a copy is
+  newer than the marks in memory, another game instance wrote it since,
+  and the write is refused (false); its marks are read after the caller
+  undid its change (AfterFailedWrite), nothing is merged. }
 function TSingFeedback.WriteMarksFile(): boolean;
+var
+  LockFile:  IPath;
+  Lock:      TMarksLock;
+  SongRev:   integer;
+  FallRev:   integer;
+begin
+  Result := false;
+  if (fSong = nil) or (FeedbackPath = nil) or FeedbackPath.IsUnset then
+    Exit;
+  LockFile := FeedbackPath.Append('marks_' +
+      MD5Print(MD5String(fSong.Path.Append(fSong.FileName).ToUTF8())) + '.lock');
+  if not AcquireMarksLock(LockFile, Lock) then
+  begin
+    Log.LogWarn('Sing feedback marks are being written by another instance, not saved: ' +
+        LockFile.ToNative, 'TSingFeedback.WriteMarksFile');
+    Exit;
+  end;
+  try
+    SongRev := MarksFileRevision(SongMarksFile());
+    FallRev := MarksFileRevision(FallbackMarksFile());
+    if (Max(SongRev, FallRev) > fKnownRevision) then
+    begin
+      if (SongRev >= FallRev) then
+        fConflictFile := SongMarksFile()
+      else
+        fConflictFile := FallbackMarksFile();
+      Log.LogWarn('Sing feedback marks were changed by another instance, not saved; they are read again: ' +
+          fConflictFile.ToNative, 'TSingFeedback.WriteMarksFile');
+      Exit;
+    end;
+    // one more than the marks in memory, which are the newest (see above)
+    fRevision := fKnownRevision;
+    Result := WriteMarksFileLocked();
+    if (Result) then
+      fKnownRevision := fRevision;
+  finally
+    ReleaseMarksLock(Lock);
+  end;
+end;
+
+{ Called after a refused or failed write, once the change was undone: if
+  another instance wrote newer marks, they are read now, so the next save
+  starts from them. }
+procedure TSingFeedback.AfterFailedWrite();
+var
+  FileName: IPath;
+begin
+  if fConflictFile.IsUnset then
+    Exit;
+  FileName := fConflictFile;
+  fConflictFile := PATH_NONE;
+  ClearMarkData();
+  if ReadMarksFile(FileName) then
+    fMarksFile := FileName;
+  fKnownRevision := Max(MarksFileRevision(SongMarksFile()), MarksFileRevision(FallbackMarksFile()));
+  if (fKnownRevision > fRevision) then
+    fRevision := fKnownRevision;
+end;
+
+function TSingFeedback.WriteMarksFileLocked(): boolean;
 var
   Data:            UTF8String;
   SongFile:        IPath;
@@ -1082,10 +1204,6 @@ begin
     Exit;
   SongFile := SongMarksFile();
   Fallback := FallbackMarksFile();
-  // the revision must outrank both copies as they are now, also if another
-  // game instance wrote one of them since the song started
-  RefreshRevision(SongFile);
-  RefreshRevision(Fallback);
   Data := MarksJson();
 
   // unreadable marks files are kept under another name; one that cannot be
@@ -1253,6 +1371,7 @@ begin
   begin
     fComments := OldComments;
     SetLength(fMarks, OldMarkCount);
+    AfterFailedWrite();
   end;
 end;
 
@@ -1290,6 +1409,7 @@ begin
   begin
     fComments := OldComments;
     SetLength(fMarks, OldMarkCount);
+    AfterFailedWrite();
   end;
 end;
 
@@ -1312,6 +1432,7 @@ begin
   begin
     fComments := fBatchComments;
     SetLength(fMarks, fBatchMarkCount);
+    AfterFailedWrite();
   end;
   SetLength(fBatchComments, 0);
 end;

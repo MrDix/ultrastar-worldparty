@@ -236,6 +236,16 @@ cannot be written anywhere, the game says so and the mark is not kept
 (the dialog's change is undone; in duets the change of both lines is
 written together or not at all).
 
+All writers of the marks of a song (in both folders, also other game
+instances) take one lock first: the file `marks_<MD5 of the song file
+path>.lock` in the user data `feedback` folder, opened exclusively and,
+on Windows, deleted when it is closed. Under the lock the game reads the
+revisions of both copies again. If one is newer than the marks it has in
+memory (another instance saved meanwhile), the save is refused ("could
+not be saved"), the dialog's change is undone and the newer marks are
+read, so the next save starts from them; nothing is merged. If the lock
+cannot be had within about a second, the save is refused the same way.
+
 Restarting a song with R drops its pitch log so far; saved marks stay.
 Jumping between lines with the cursor keys keeps the pitch log: lines
 that are sung again add their beats again, with the same beat numbers.
@@ -278,10 +288,8 @@ that are sung again add their beats again, with the same beat numbers.
 }
 ```
 
-* `revision`: counts up with every write; a write uses one more than the
-  highest revision of both copies as they are right before the write
-  (also if another game instance wrote one meanwhile), so the copy
-  written last is read even
+* `revision`: counts up with every write: one more than the revision of
+  the marks the game has in memory, so the copy written last is read even
   if the clock was set back in between (e.g. a file without marks that
   replaces the last mark outranks a copy that could not be deleted).
 * `created` / `modified`: local time (ISO 8601) of the file and, per
