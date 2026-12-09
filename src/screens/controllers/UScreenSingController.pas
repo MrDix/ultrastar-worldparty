@@ -48,6 +48,8 @@ uses
   UMusic,
   UPath,
   UScreenSingView,
+  USingFeedback,
+  USingFeedbackDialog,
   USingScores,
   USkins,
   USongs,
@@ -90,7 +92,13 @@ type
     procedure SongError();
 
     procedure InitLyrics();
-    procedure MarkCurrentLine();
+    function CurrentMarkBeat(out Beat: integer; out Time: real): boolean;
+    function FindMarkTargets(out Targets: array of integer; out Beat: integer; out Time: real): boolean;
+    procedure OpenFeedbackDialog();
+    procedure CloseFeedbackDialog(DialogResult: TFeedbackDialogResult);
+    function FeedbackLineLabel(CP, LineIndex: integer; WithPart: boolean): UTF8String;
+    procedure SwallowFeedbackKey(PressedKey: cardinal; CharCode: UCS4Char);
+    function FeedbackKeySwallowed(PressedKey: cardinal; CharCode: UCS4Char): boolean;
   public
     eSongLoaded: THookableEvent; //< event is called after lyrics of a song are loaded on OnShow
     Paused:     boolean; //pause Mod
@@ -135,6 +143,18 @@ type
     ScoredFromVocals: boolean;
     // the missing microphone warning was shown, it is shown once per session
     MicWarningShown: boolean;
+
+    // sing feedback: the comment dialog (key M) and the lines it is about
+    FeedbackDialog: TSingFeedbackDialog;
+    FeedbackTargets: array [0..1] of integer; // line index per track, -1 for none
+    FeedbackBeat: integer;   // beat and time when the dialog was opened
+    FeedbackTime: real;
+    FeedbackPaused: boolean; // the dialog paused the song and resumes it
+    // the key that opened or closed the dialog is ignored until it is
+    // released, so its auto repeat neither types into the comment nor
+    // reaches the sing screen (e.g. Escape would leave the song)
+    FeedbackSwallowKey:  TSDL_ScanCode;
+    FeedbackSwallowChar: UCS4Char;
 
     // some settings to be set by plugins
     Settings: record
@@ -181,6 +201,8 @@ type
     procedure OnHide; override;
     function Draw: boolean; override;
 
+    function ShouldHandleInput(PressedKey: cardinal; CharCode: UCS4Char;
+      PressedDown: boolean; out SuppressKey: boolean): boolean; override;
     function ParseInput(PressedKey: cardinal; CharCode: UCS4Char;
       PressedDown: boolean): boolean; override;
 
@@ -192,6 +214,9 @@ type
 
     procedure Finish; virtual;
     procedure WriteSingFeedback();
+    procedure DrawFeedbackOverlay();
+    { A key was released (called by the main loop for every key up). }
+    procedure FeedbackKeyReleased(Scancode: TSDL_ScanCode);
     procedure Pause; // toggle pause
     procedure SeekLine(Forward: boolean); // jump to the previous or next line
     procedure UpdateMedleyStats(medley_end: boolean);
@@ -217,7 +242,6 @@ uses
   USong,
   UParty,
   UPathUtils,
-  USingFeedback,
   UUnicodeUtils,
   UWebcam,
   UWebSDK;
@@ -230,13 +254,38 @@ const
 // method for input parsing. if false is returned, getnextwindow
 // should be checked to know the next window to load;
 
+function TScreenSingController.ShouldHandleInput(PressedKey: cardinal; CharCode: UCS4Char;
+  PressedDown: boolean; out SuppressKey: boolean): boolean;
+begin
+  Result := true;
+  // while a comment is typed, F11 and F12 must not switch the window mode or quit
+  SuppressKey := FeedbackDialog.Visible;
+end;
+
 function TScreenSingController.ParseInput(PressedKey: Cardinal; CharCode: UCS4Char;
   PressedDown: boolean): boolean;
 var
   i1: integer;
   Color:      TRGB;
+  DialogResult: TFeedbackDialogResult;
 begin
   Result := true;
+  if PressedDown and FeedbackKeySwallowed(PressedKey, CharCode) then
+    Exit;
+
+  // the comment dialog of the sing feedback takes all keys while it is open
+  if (FeedbackDialog.Visible) then
+  begin
+    if (PressedDown) then
+    begin
+      DialogResult := FeedbackDialog.ParseInput(PressedKey, CharCode);
+      if (DialogResult <> fdrNone) then
+        SwallowFeedbackKey(PressedKey, CharCode);
+      CloseFeedbackDialog(DialogResult);
+    end;
+    Exit;
+  end;
+
   if (PressedDown) then
   begin // key down
     // check normal keys
@@ -380,12 +429,14 @@ begin
         Exit;
       end;
 
-      // mark the current line as wrong (sing feedback)
+      // mark the current line as wrong and comment on it (sing feedback)
       Ord('M'):
       begin
         if (SingFeedback.MarkLinesEnabled) then
         begin
-          MarkCurrentLine();
+          OpenFeedbackDialog();
+          if (FeedbackDialog.Visible) then
+            SwallowFeedbackKey(SDLK_M, CharCode);
           Exit;
         end;
       end;
@@ -626,6 +677,7 @@ begin
   inherited Create;
   ScreenSing := self;
   screenSingViewRef := TScreenSingView.Create();
+  FeedbackDialog := TSingFeedbackDialog.Create();
 
   ClearSettings;
 end;
@@ -676,6 +728,9 @@ begin
   SungToEnd := false;
   SungPaused := false;
   SongSeeked := false;
+  FeedbackDialog.Close();
+  FeedbackPaused := false;
+  FeedbackSwallowKey := SDL_SCANCODE_UNKNOWN;
   ScoredFromVocals := false;
   MicWarningShown := false;
 
@@ -1048,6 +1103,7 @@ var
   BadPlayer:  integer;
   VideoFile:  IPath;
   BgFile:     IPath;
+  LineCounts: array [0..1] of integer;
 
   function FindNote(beat: integer): TPos;
   var
@@ -1189,6 +1245,13 @@ begin
     SongError();
     Exit;
   end;
+
+  // the lines of the song file, before a medley cuts them (sing feedback)
+  for Index := 0 to High(LineCounts) do
+    if (Index <= High(CurrentSong.Lines)) then
+      LineCounts[Index] := Length(CurrentSong.Lines[Index].Line)
+    else
+      LineCounts[Index] := 0;
 
   // Set up Medley timings
   if ScreenSong.Mode = smMedley then
@@ -1348,7 +1411,8 @@ begin
   end;
 
   // start recording the sing feedback of this song
-  SingFeedback.StartSong(VocalsInput.Active, ScreenSong.DuetChange and CurrentSong.isDuet);
+  SingFeedback.StartSong(CurrentSong, VocalsInput.Active, ScreenSong.DuetChange and CurrentSong.isDuet,
+      LineCounts);
 
   // main text
   InitLyrics();
@@ -1457,6 +1521,11 @@ end;
 
 function TScreenSingController.Draw: boolean;
 begin
+  // a swallowed key whose key up got lost (e.g. the window lost the focus)
+  // works again once it is up; all queued events are handled by now
+  if (FeedbackSwallowKey <> SDL_SCANCODE_UNKNOWN) and
+     (PByteArray(SDL_GetKeyboardState(nil))^[FeedbackSwallowKey] = 0) then
+    FeedbackSwallowKey := SDL_SCANCODE_UNKNOWN;
   Result := screenSingViewRef.Draw();
 end;
 
@@ -1471,6 +1540,14 @@ var
   len, num: integer;
 
 begin
+  // a comment that was not saved is dropped; a pause made by the dialog
+  // must not carry over to the next medley song (a pause by the player is
+  // kept as before)
+  FeedbackDialog.Close();
+  if (FeedbackPaused) then
+    Paused := false;
+  FeedbackPaused := false;
+
   // before the next medley song is loaded
   WriteSingFeedback();
 
@@ -1652,27 +1729,40 @@ begin
   end;
 end;
 
-{ Marks the line currently sung as wrong for the sing feedback, see
-  MarkLineAt. In duets the active line is marked (both if both tracks are
-  singing), else the line that ended last. }
-procedure TScreenSingController.MarkCurrentLine();
-var
-  MaxCP, CP:         integer;
-  Beat:              integer;
-  Time:              real;
-  BestDistance:      integer;
-  Candidate:         array [0..1] of integer;
-  CandidateDistance: array [0..1] of integer;
-  Found:             boolean;
+{ The beat and song time a mark refers to now; false before the screen is
+  shown. }
+function TScreenSingController.CurrentMarkBeat(out Beat: integer; out Time: real): boolean;
 begin
+  Result := false;
+  Beat := 0;
+  Time := 0;
   // the lyrics timer must not be triggered before the screen is shown
-  if (not ShowFinish) then
+  if (not ShowFinish) or (CurrentSong = nil) then
     Exit;
 
   // beat and lines from one time sample, the beats of LyricsState are
   // only updated on the next frame (e.g. right after a restart)
   Time := LyricsState.GetCurrentTime();
   Beat := Floor(GetMidBeat(Time - LyricsState.StartTime / 1000));
+  Result := true;
+end;
+
+{ Finds the lines a mark refers to, see MarkLineAt: per track the line
+  index or -1. In duets the active line is taken (both if both tracks are
+  singing), else the line that ended last. False if no line has started. }
+function TScreenSingController.FindMarkTargets(out Targets: array of integer; out Beat: integer;
+    out Time: real): boolean;
+var
+  MaxCP, CP:         integer;
+  BestDistance:      integer;
+  Candidate:         array [0..1] of integer;
+  CandidateDistance: array [0..1] of integer;
+begin
+  Result := false;
+  for CP := 0 to High(Targets) do
+    Targets[CP] := -1;
+  if not CurrentMarkBeat(Beat, Time) then
+    Exit;
 
   MaxCP := 0;
   if (CurrentSong.isDuet) and (PlayersPlay <> 1) then
@@ -1690,20 +1780,198 @@ begin
       BestDistance := CandidateDistance[CP];
   end;
 
-  Found := false;
   for CP := 0 to MaxCP do
-  begin
-    if (Candidate[CP] >= 0) and (CandidateDistance[CP] = BestDistance) then
+    if (Candidate[CP] >= 0) and (CandidateDistance[CP] = BestDistance) and (CP <= High(Targets)) then
     begin
-      Found := true;
-      // a second mark of the same line is ignored, the message is shown again
-      SingFeedback.MarkLine(CP, Candidate[CP], Beat, Time,
-          CurrentSong.Lines[CP].Line[Candidate[CP]]);
+      Targets[CP] := Candidate[CP];
+      Result := true;
+    end;
+end;
+
+{ The number of a line as shown to the players, e.g. "Line 23 / 95", with
+  the chart part in duets, e.g. "P2  Line 23 / 95". The number is 1-based. }
+function TScreenSingController.FeedbackLineLabel(CP, LineIndex: integer; WithPart: boolean): UTF8String;
+var
+  Number: UTF8String;
+begin
+  if (LineIndex >= 0) then
+    Number := IntToStr(LineIndex + 1)
+  else
+    Number := '-';
+  // the lines of the song file, also in a medley that sings only some of them
+  Result := Format(Language.Translate('SING_FEEDBACK_LINE_NUMBER'),
+      [Number, SingFeedback.LineCount(CP)]);
+  if (WithPart) then
+    Result := 'P' + IntToStr(SingFeedback.PartOfTrack(CP)) + '  ' + Result;
+end;
+
+{ Ignores the key until it is released, see FeedbackSwallowKey. Text input
+  (CharCode) also ignores the character, e.g. the "m" repeated by the M
+  key. }
+procedure TScreenSingController.SwallowFeedbackKey(PressedKey: cardinal; CharCode: UCS4Char);
+begin
+  FeedbackSwallowChar := UCS4UpperCase(CharCode);
+  FeedbackSwallowKey := SDL_GetScancodeFromKey(PressedKey);
+end;
+
+function TScreenSingController.FeedbackKeySwallowed(PressedKey: cardinal; CharCode: UCS4Char): boolean;
+begin
+  Result := false;
+  if (FeedbackSwallowKey = SDL_SCANCODE_UNKNOWN) then
+    Exit;
+  // the latch is cleared when the key goes up (FeedbackKeyReleased), so the
+  // auto repeats queued before that are still ignored
+  if (CharCode <> 0) then
+    Result := (FeedbackSwallowChar <> 0) and (UCS4UpperCase(CharCode) = FeedbackSwallowChar)
+  else
+    Result := (SDL_GetScancodeFromKey(PressedKey) = FeedbackSwallowKey);
+end;
+
+procedure TScreenSingController.FeedbackKeyReleased(Scancode: TSDL_ScanCode);
+begin
+  if (Scancode = FeedbackSwallowKey) then
+    FeedbackSwallowKey := SDL_SCANCODE_UNKNOWN;
+end;
+
+{ Opens the comment dialog for the line currently sung (see FindMarkTargets)
+  and pauses the song. A line that is already marked shows its mark. }
+procedure TScreenSingController.OpenFeedbackDialog();
+var
+  CP:         integer;
+  Title:      UTF8String;
+  Lyric:      UTF8String;
+  WasMarked:  boolean;
+  Categories: TFeedbackCategories;
+  Comment:    UTF8String;
+begin
+  if (FeedbackDialog.Visible) or
+     (not FindMarkTargets(FeedbackTargets, FeedbackBeat, FeedbackTime)) then
+    Exit;
+
+  Title := '';
+  Lyric := '';
+  WasMarked := false;
+  Categories := [];
+  Comment := '';
+  for CP := 0 to 1 do
+  begin
+    if (FeedbackTargets[CP] < 0) then
+      Continue;
+    if (Title <> '') then
+      Title := Title + ', ';
+    Title := Title + FeedbackLineLabel(CP, FeedbackTargets[CP], CurrentSong.isDuet);
+    if (Lyric <> '') then
+      Lyric := Lyric + '  /  ';
+    Lyric := Lyric + CurrentSong.Lines[CP].Line[FeedbackTargets[CP]].Lyric;
+    // the first marked line fills the dialog
+    if (not WasMarked) and SingFeedback.GetMark(CP, FeedbackTargets[CP], Categories, Comment) then
+      WasMarked := true;
+  end;
+  Title := Format(Language.Translate('SING_FEEDBACK_DIALOG_TITLE'), [Title]);
+
+  if (not Paused) then
+  begin
+    Pause;
+    FeedbackPaused := true;
+  end;
+  FeedbackDialog.Open(Title, Lyric, WasMarked, Categories, Comment);
+end;
+
+{ Applies the result of the comment dialog: saves or removes the mark of
+  the lines, closes the dialog and resumes the song if the dialog paused
+  it. Nothing happens for fdrNone. }
+procedure TScreenSingController.CloseFeedbackDialog(DialogResult: TFeedbackDialogResult);
+var
+  CP: integer;
+  Ok: boolean;
+begin
+  if (DialogResult = fdrNone) then
+    Exit;
+
+  // both lines of a duet are written as one, or not at all
+  Ok := true;
+  if (DialogResult in [fdrSave, fdrRemove]) then
+    SingFeedback.BeginChanges();
+  for CP := 0 to 1 do
+  begin
+    if (FeedbackTargets[CP] < 0) then
+      Continue;
+    case DialogResult of
+      fdrSave:
+        Ok := SingFeedback.SaveMark(CP, FeedbackTargets[CP], FeedbackBeat, FeedbackTime,
+            CurrentSong.Lines[CP].Line[FeedbackTargets[CP]],
+            FeedbackDialog.Categories, FeedbackDialog.Comment) and Ok;
+      fdrRemove:
+        // a line of a duet that was not marked has nothing to remove
+        if SingFeedback.IsLineMarked(CP, FeedbackTargets[CP]) then
+          Ok := SingFeedback.RemoveMark(CP, FeedbackTargets[CP], FeedbackBeat, FeedbackTime) and Ok;
     end;
   end;
+  if (DialogResult in [fdrSave, fdrRemove]) then
+  begin
+    if (Ok) then
+      Ok := SingFeedback.CommitChanges()
+    else
+      SingFeedback.CancelChanges();
+  end;
 
-  if (Found) then
-    screenSingViewRef.WriteMessage(Language.Translate('SING_FEEDBACK_LINE_MARKED'));
+  FeedbackDialog.Close();
+  case DialogResult of
+    fdrSave:
+      if (Ok) then
+        screenSingViewRef.WriteMessage(Language.Translate('SING_FEEDBACK_LINE_MARKED'))
+      else
+        screenSingViewRef.WriteMessage(Language.Translate('SING_FEEDBACK_NOT_SAVED'));
+    fdrRemove:
+      if (Ok) then
+        screenSingViewRef.WriteMessage(Language.Translate('SING_FEEDBACK_MARK_REMOVED'))
+      else
+        screenSingViewRef.WriteMessage(Language.Translate('SING_FEEDBACK_NOT_SAVED'));
+  end;
+
+  if (FeedbackPaused) then
+  begin
+    FeedbackPaused := false;
+    if (Paused) then
+      Pause;
+  end;
+end;
+
+{ Developer mode: shows the number of the current line in the top right
+  corner, per track in duets (the line being sung, else the line that ended
+  last, see MarkLineAt), marked lines in another color. }
+procedure TScreenSingController.DrawFeedbackOverlay();
+var
+  Targets:  array [0..1] of integer;
+  Distance: integer;
+  Beat:     integer;
+  Time:     real;
+  HasBeat:  boolean;
+  MaxCP:    integer;
+  CP:       integer;
+  Rows:     array of UTF8String;
+  Marked:   array of boolean;
+begin
+  if (Ini.DeveloperMode <> 1) or (CurrentSong = nil) or (Length(CurrentSong.Lines) = 0) then
+    Exit;
+
+  MaxCP := 0;
+  if (CurrentSong.isDuet) and (PlayersPlay <> 1) and (Length(CurrentSong.Lines) > 1) then
+    MaxCP := 1;
+  HasBeat := CurrentMarkBeat(Beat, Time);
+  SetLength(Rows, MaxCP + 1);
+  SetLength(Marked, MaxCP + 1);
+  for CP := 0 to MaxCP do
+  begin
+    Targets[CP] := -1;
+    if (HasBeat) then
+      Targets[CP] := MarkLineAt(CP, Beat, Distance);
+    Rows[CP] := FeedbackLineLabel(CP, Targets[CP], CurrentSong.isDuet);
+    Marked[CP] := (Targets[CP] >= 0) and SingFeedback.IsLineMarked(CP, Targets[CP]);
+    if (Marked[CP]) then
+      Rows[CP] := Rows[CP] + '  ' + Language.Translate('SING_FEEDBACK_MARKED_TAG');
+  end;
+  DrawFeedbackLineInfo(Rows, Marked);
 end;
 
 { Writes the sing feedback file of the current song, see USingFeedback. }
@@ -2040,6 +2308,12 @@ function TScreenSingController.ParseMouse(MouseButton: integer;
 				X, Y: integer): boolean;
 begin
   Result := true;
+  if (FeedbackDialog.Visible) then
+  begin
+    TransferMouseCords(X, Y);
+    CloseFeedbackDialog(FeedbackDialog.ParseMouse(MouseButton, BtnDown, X, Y));
+    Exit;
+  end;
   if (MouseButton = SDL_BUTTON_RIGHT) and BtnDown then
     ParseInput(SDLK_ESCAPE, 0, true);
 end;

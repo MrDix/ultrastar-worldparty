@@ -471,6 +471,10 @@ begin
           SDL_WINDOWEVENT_RESIZED: OnWindowResized(Event.window.data1, Event.window.data2);
         end
       end;
+      SDL_KEYUP:
+        // the sing screen ignores a held key until it goes up (sing feedback dialog)
+        if (ScreenSing <> nil) then
+          ScreenSing.FeedbackKeyReleased(Event.key.keysym.scancode);
       SDL_KEYDOWN, SDL_TEXTINPUT:
         begin
           // translate CTRL-A (ASCII 1) - CTRL-Z (ASCII 26) to correct charcodes.
@@ -507,6 +511,17 @@ begin
           if not Assigned(Display.NextScreen) then
           begin //drop input when changing screens
             KeyCharUnicode:=0;
+            if (Event.type_ = SDL_TEXTINPUT) then
+            begin
+              // committed text is text: no modifier keys belong to it
+              UCommon.KeyEventText := UTF8String(PAnsiChar(@Event.text.text[0]));
+              UCommon.KeyEventModifiers := 0;
+            end
+            else
+            begin
+              UCommon.KeyEventText := '';
+              UCommon.KeyEventModifiers := Event.key.keysym.mod_;
+            end;
             if (Event.type_ = SDL_TEXTINPUT) and (Event.text.text <> '') then
             try
               KeyCharUnicode:=UnicodeStringToUCS4String(UnicodeString(UTF8String(Event.text.text)))[0];
