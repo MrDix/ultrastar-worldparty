@@ -1049,7 +1049,8 @@ function AcquireMarksLock(const LockFile: IPath; out Lock: TMarksLock): TMarksLo
 var
   Waited: integer;
   {$IFDEF MSWINDOWS}
-  Error:  DWORD;
+  Error:       DWORD;
+  SecondError: DWORD;
   {$ENDIF}
 begin
   Lock := TMarksLock(-1);
@@ -1076,7 +1077,11 @@ begin
         Result := mlrLocked;
         Exit;
       end;
-      Error := GetLastError();
+      // no lock file there: the first error (access denied) stands, so the
+      // writability probe below decides
+      SecondError := GetLastError();
+      if (SecondError <> ERROR_FILE_NOT_FOUND) then
+        Error := SecondError;
     end;
     // the place counts as unusable only if that is proven: a missing
     // folder, write-protected media, or access denied in a folder where no
