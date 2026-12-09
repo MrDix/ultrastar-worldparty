@@ -239,7 +239,10 @@ written together or not at all).
 All writers of the marks of a song (in both folders, also other game
 instances) take one lock first: the file `marks_<MD5 of the song file
 path>.lock` in the user data `feedback` folder, opened exclusively and,
-on Windows, deleted when it is closed. Under the lock the game reads the
+on Windows, deleted when it is closed. If that folder cannot hold the
+file (e.g. a portable game on read-only media), the lock is
+`<song file name>.feedback.lock` next to the marks file in the song
+folder instead; a save fails only if neither place works. Under the lock the game reads the
 revisions of both copies again. If one is newer than the marks it has in
 memory (another instance saved meanwhile), the save is refused ("could
 not be saved"), the dialog's change is undone and the newer marks are

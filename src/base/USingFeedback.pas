@@ -1069,34 +1069,59 @@ const
   MARKS_LOCK_TIMEOUT = 1000; // milliseconds to wait for another writer
   MARKS_LOCK_RETRY = 50;
 
+type
+  TMarksLockResult = (mlrLocked, mlrBusy, mlrUnavailable);
+
 { Takes the lock that all game instances use before they read the
-  revisions and write the marks of a song (in both folders): a file in the
-  user data folder, named after the digest of the song file path, opened
-  exclusively. On Windows it is deleted when it is closed. Waits up to
-  MARKS_LOCK_TIMEOUT for another writer; false if the lock cannot be had. }
-function AcquireMarksLock(const LockFile: IPath; out Lock: TMarksLock): boolean;
+  revisions and write the marks of a song (in both folders): the file
+  LockFile, opened exclusively; on Windows it is deleted when it is closed.
+  Waits up to MARKS_LOCK_TIMEOUT while another writer holds it (mlrBusy if
+  it is still held then); mlrUnavailable if the file cannot be created at
+  all (e.g. the folder is not writable). }
+function AcquireMarksLock(const LockFile: IPath; out Lock: TMarksLock): TMarksLockResult;
 var
   Waited: integer;
+  {$IFDEF MSWINDOWS}
+  Error:  DWORD;
+  {$ENDIF}
 begin
-  Result := false;
   Lock := TMarksLock(-1);
-  if not (FeedbackPath.IsDirectory or FeedbackPath.CreateDirectory(true)) then
-    Exit;
   Waited := 0;
   repeat
     {$IFDEF MSWINDOWS}
     Lock := CreateFileW(PWideChar(LockFile.ToWide()), GENERIC_READ or GENERIC_WRITE, 0, nil,
         OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL or FILE_FLAG_DELETE_ON_CLOSE, 0);
-    Result := (Lock <> INVALID_HANDLE_VALUE);
+    if (Lock <> INVALID_HANDLE_VALUE) then
+    begin
+      Result := mlrLocked;
+      Exit;
+    end;
+    Error := GetLastError();
+    // only a lock held by another writer is worth waiting for
+    if (Error <> ERROR_SHARING_VIOLATION) and (Error <> ERROR_LOCK_VIOLATION) then
+    begin
+      Result := mlrUnavailable;
+      Exit;
+    end;
     {$ELSE}
     // the file stays: removing it could let two writers lock two files
     if not LockFile.Exists() then
       FileClose(FileCreate(LockFile.ToNative()));
+    if not LockFile.Exists() then
+    begin
+      Result := mlrUnavailable;
+      Exit;
+    end;
     Lock := FileOpen(LockFile.ToNative(), fmOpenReadWrite or fmShareExclusive);
-    Result := (Lock <> TMarksLock(-1));
+    if (Lock <> TMarksLock(-1)) then
+    begin
+      Result := mlrLocked;
+      Exit;
+    end;
     {$ENDIF}
-    if (Result) or (Waited >= MARKS_LOCK_TIMEOUT) then
-      Break;
+    Result := mlrBusy;
+    if (Waited >= MARKS_LOCK_TIMEOUT) then
+      Exit;
     Sleep(MARKS_LOCK_RETRY);
     Inc(Waited, MARKS_LOCK_RETRY);
   until false;
@@ -1120,18 +1145,31 @@ function TSingFeedback.WriteMarksFile(): boolean;
 var
   LockFile:  IPath;
   Lock:      TMarksLock;
+  LockState: TMarksLockResult;
   SongRev:   integer;
   FallRev:   integer;
 begin
   Result := false;
-  if (fSong = nil) or (FeedbackPath = nil) or FeedbackPath.IsUnset then
+  if (fSong = nil) then
     Exit;
-  LockFile := FeedbackPath.Append('marks_' +
-      MD5Print(MD5String(fSong.Path.Append(fSong.FileName).ToUTF8())) + '.lock');
-  if not AcquireMarksLock(LockFile, Lock) then
+  // the lock in the user data folder; where that folder cannot hold it
+  // (e.g. read-only media), next to the marks file in the song folder
+  LockState := mlrUnavailable;
+  if (FeedbackPath <> nil) and FeedbackPath.IsSet and
+     (FeedbackPath.IsDirectory or FeedbackPath.CreateDirectory(true)) then
   begin
-    Log.LogWarn('Sing feedback marks are being written by another instance, not saved: ' +
-        LockFile.ToNative, 'TSingFeedback.WriteMarksFile');
+    LockFile := FeedbackPath.Append('marks_' +
+        MD5Print(MD5String(fSong.Path.Append(fSong.FileName).ToUTF8())) + '.lock');
+    LockState := AcquireMarksLock(LockFile, Lock);
+  end;
+  if (LockState = mlrUnavailable) then
+  begin
+    LockFile := fSong.Path.Append(fSong.FileName.SetExtension('').ToUTF8() + '.feedback.lock');
+    LockState := AcquireMarksLock(LockFile, Lock);
+  end;
+  if (LockState <> mlrLocked) then
+  begin
+    Log.LogWarn('Sing feedback marks not saved, no lock: ' + LockFile.ToNative, 'TSingFeedback.WriteMarksFile');
     Exit;
   end;
   try
