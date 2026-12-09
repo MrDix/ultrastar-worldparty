@@ -589,9 +589,10 @@ begin
   Result := true;
 end;
 
-{ True if the file is a valid marks file (see IsMarksRoot); Modified is its
-  "modified" time stamp. }
-function PeekMarksFile(const FileName: IPath; out Modified: UTF8String): boolean;
+{ True if the file is a valid marks file (see IsMarksRoot); Modified and
+  ModifiedUtc are its "modified" and "modifiedUtc" time stamps ('' if
+  missing). }
+function PeekMarksFile(const FileName: IPath; out Modified, ModifiedUtc: UTF8String): boolean;
 var
   Data: RawByteString;
   Root: TJSONData;
@@ -599,6 +600,7 @@ var
 begin
   Result := false;
   Modified := '';
+  ModifiedUtc := '';
   if not ReadWholeFile(FileName, Data) then
     Exit;
   try
@@ -610,6 +612,9 @@ begin
         Item := TJSONObject(Root).Find('modified');
         if (Item <> nil) and (Item.JSONType = jtString) then
           Modified := Item.AsString;
+        Item := TJSONObject(Root).Find('modifiedUtc');
+        if (Item <> nil) and (Item.JSONType = jtString) then
+          ModifiedUtc := Item.AsString;
       end;
     finally
       Root.Free;
@@ -625,6 +630,7 @@ var
   Candidates: array [0..1] of IPath;
   Valid:      array [0..1] of boolean;
   Modified:   array [0..1] of UTF8String;
+  ModifiedUtc: array [0..1] of UTF8String;
   Ages:       array [0..1] of TDateTime;
   Count:      integer;
   Index:      integer;
@@ -636,7 +642,7 @@ var
     if FileName.IsUnset or not FileName.IsFile() then
       Exit;
     Candidates[Count] := FileName;
-    Valid[Count] := PeekMarksFile(FileName, Modified[Count]);
+    Valid[Count] := PeekMarksFile(FileName, Modified[Count], ModifiedUtc[Count]);
     if not FileName.GetFileAge(Ages[Count]) then
       Ages[Count] := 0;
     Inc(Count);
@@ -650,12 +656,15 @@ var
     Log.LogWarn('Could not read the sing feedback marks in ' + Candidates[Index].ToNative, 'TSingFeedback.LoadMarks');
   end;
 
-  { True if candidate A holds newer marks than B: the later "modified" time
-    stamp, else the later file time, else the user data folder (it is only
-    written when the song folder could not be). }
+  { True if candidate A holds newer marks than B: the later "modifiedUtc"
+    time stamp if both have one, else the later "modified" time stamp
+    (local time), else the later file time, else the user data folder (it
+    is only written when the song folder could not be). }
   function Newer(A, B: integer): boolean;
   begin
-    if (Modified[A] <> Modified[B]) then
+    if (ModifiedUtc[A] <> '') and (ModifiedUtc[B] <> '') and (ModifiedUtc[A] <> ModifiedUtc[B]) then
+      Result := (ModifiedUtc[A] > ModifiedUtc[B])
+    else if (Modified[A] <> Modified[B]) then
       Result := (Modified[A] > Modified[B])
     else if (Ages[A] <> Ages[B]) then
       Result := (Ages[A] > Ages[B])
@@ -675,6 +684,7 @@ begin
     Candidates[Index] := PATH_NONE;
     Valid[Index] := false;
     Modified[Index] := '';
+    ModifiedUtc[Index] := '';
     Ages[Index] := 0;
   end;
   AddCandidate(SongMarksFile());
@@ -872,9 +882,12 @@ begin
   if (fMarksCreated = '') then
     fMarksCreated := IsoTime(Now());
   Result := Result + '  "created": ' + JsonString(fMarksCreated) + ',' + LineEnding;
-  // with milliseconds: it decides which of two copies is read
+  // with milliseconds: it decides which of two copies is read; the UTC
+  // stamp first, it is not misordered by a daylight saving change
   Result := Result + '  "modified": ' + JsonString(FormatDateTime('yyyy-mm-dd"T"hh:nn:ss.zzz', Now(),
       FormatSettingsJson())) + ',' + LineEnding;
+  Result := Result + '  "modifiedUtc": ' + JsonString(FormatDateTime('yyyy-mm-dd"T"hh:nn:ss.zzz"Z"',
+      Now() + GetLocalTimeOffset() / MinsPerDay, FormatSettingsJson())) + ',' + LineEnding;
   Result := Result + '  "song": {' + LineEnding;
   Result := Result + '    "artist": ' + JsonString(fSong.Artist) + ',' + LineEnding;
   Result := Result + '    "title": ' + JsonString(fSong.Title) + ',' + LineEnding;

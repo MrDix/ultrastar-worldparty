@@ -222,8 +222,10 @@ its own:
 When a song starts, its marks are read from the song folder or the user
 data folder. Only a valid marks file counts (`"kind": "marks"`, the
 current `schema`, a `song` object and a `marks` array, which may be
-empty). If both folders have one, the one with the later `modified` time
-stamp is read (then the later file time, then the user data folder).
+empty). If both folders have one, the one with the later `modifiedUtc`
+time stamp is read when both have it, else the one with the later
+`modified` time stamp (then the later file time, then the user data
+folder).
 Whenever the marks are written to the song folder, the file in the user
 data folder is removed, or given the same content if it cannot be
 removed, so an outdated copy never wins. A marks file that cannot be read
@@ -247,6 +249,7 @@ that are sung again add their beats again, with the same beat numbers.
   "game": "UltraStar WorldParty 24.09",
   "created": "2026-12-09T01:18:06",
   "modified": "2026-12-09T01:24:50.512",
+  "modifiedUtc": "2026-12-09T00:24:50.512Z",
   "song": {
     "artist": "Artist", "title": "Title",
     "file": "D:\\Songs\\Artist - Title\\Artist - Title.txt",
@@ -275,8 +278,11 @@ that are sung again add their beats again, with the same beat numbers.
 ```
 
 * `created` / `modified`: local time (ISO 8601) of the file and, per
-  mark, of the mark. The `modified` time of the file has milliseconds; it
-  decides which copy is read when there are two.
+  mark, of the mark. The `modified` time of the file has milliseconds.
+  `modifiedUtc` is the same moment in UTC (ISO 8601 with milliseconds and
+  `Z`); it decides which copy is read when there are two, as it is not
+  misordered by a daylight saving change or a clock step of the local
+  time (`modified` is used for files without it).
 * `song.chartDigest`: MD5 digest of the bytes of the song file when the
   marks were made. `song.md5` is the value the game uses for its scores
   (see the pitch log), `lineCounts` the number of lines of each part in
