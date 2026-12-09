@@ -125,6 +125,8 @@ VocalsInput=Off
   vocals at the time of every beat, so the score shows how well the
   notes match the original singing. Songs without the tag still use the
   microphones.
+* The sing screen shows the number of the current line, see
+  [Sing feedback](#sing-feedback).
 
 ## Sing feedback
 
@@ -132,39 +134,150 @@ Generated charts are not always right. While singing, the players can
 report what they hear, and the game records it for the tool that made
 the chart. Only pitch numbers are stored, never audio.
 
-* Press **M** in the sing screen to mark the line that is being sung as
-  wrong ("this line is not right"). A short message confirms the mark.
-  Before the first note of a line, the line just sung is marked instead,
-  as the key is usually pressed right after hearing it. Pressing M again
-  for the same line adds nothing. In duets, the line of the track that is
-  singing is marked (both lines if both tracks sing); if neither is
-  singing, the line that ended last. Marks also work in medley and party
-  modes and while the game is paused.
-* While singing, the game logs the detected pitch of every player on
-  every beat, together with the note of the chart on that beat.
+### Marking a line
 
-When a song ends (also when it is left with Escape, when a medley
-moves on to the next song, or when the game is closed during the song),
-one file per song is written to the `feedback` folder in the game's
-user data folder (next to `screenshots`). Nothing is written if nobody
-sang and no line was marked. Restarting a song with R drops what was
-recorded for it. Jumping between lines with the cursor keys keeps it:
-lines that are sung again add their beats again, with the same beat
-numbers, and a line is still marked only once. The file name is the time stamp followed by artist and
-title, e.g. `20261204_201500_Artist_-_Title.json`; it is written to a
-temporary `.json.tmp` file first and renamed when complete. Its fields:
+Press **M** in the sing screen to mark the line that is being sung as
+wrong. The song pauses and a dialog opens (it resumes when the dialog is
+closed, unless it was paused before):
 
-* `schema` (currently 1), `game` (version), `created` (local time).
-* `song`: `artist`, `title`, `file` (full path of the song file), `md5`,
-  `bpm` and `gap` as used by the game: a beat starts at `gap / 1000 +
-  beat * 60 / bpm` seconds (`bpm` is four times the value in the song
-  file), `duet`, and `trackParts`: the chart part (1 for `P1`, 2 for
-  `P2`) sung on each track, e.g. `[2, 1]` when the duet parts were
-  swapped in the song menu (`[1]` for songs that are no duets).
-  `md5` is the value the game uses for its scores: on Windows a digest
-  of the body lines of the song file (notes, line breaks, part markers)
-  as the parser read them, not of the whole file, `unknown` on other systems. It is not
-  comparable to a digest of the file and not meant to identify a chart.
+* **Categories**, any number of them: **F1** (or **Ctrl+1**) lyrics or
+  syllables at the wrong time, **F2** (**Ctrl+2**) pitch or octave wrong,
+  **F3** (**Ctrl+3**) notes where nothing is sung, **F4** (**Ctrl+4**)
+  something else. They can also be clicked.
+* **Comment**: everything that is typed goes into the comment, digits and
+  umlauts included, up to 2000 characters. **Backspace** deletes the last
+  character, **Shift+Enter** starts a new line, **Ctrl+V** pastes,
+  **Page up**/**Page down** (or the mouse wheel) scroll a long comment.
+* **Save** (**Enter**) saves the mark, also without category and comment
+  (a plain "this line is wrong").
+* **Cancel** (**Escape** or the right mouse button) closes the dialog
+  without any change: a line that was not marked stays unmarked, e.g.
+  when M was pressed for the wrong line right after a line change.
+* **Remove mark** (**Ctrl+Delete**) is shown for a line that is already
+  marked and removes its mark.
+* **Tab** / **Shift+Tab** move the focus between the comment and the
+  buttons, **Cursor left**/**right** between the buttons; **Enter**
+  activates the focused button. The buttons can also be clicked.
+
+A line that is already marked opens with its categories and comment, so
+they can be changed or extended.
+
+Which line M marks: before the first note of a line, the line just sung,
+as the key is usually pressed right after hearing it. In duets, the line
+of the track that is singing (if both tracks sing, the dialog applies to
+both lines; it shows the mark of the first one); if neither is singing,
+the line that ended last. Marks also work in medley and party modes and
+while the game is paused.
+
+In developer mode (see above) the sing screen shows the number of the
+current line in the top right corner, e.g. "Line 23 / 95" (in duets one
+row per part, e.g. "P2  Line 10 / 48"), with "[marked]" and in orange if
+the line has a mark. The number is 1-based and is the `lineNumber` of the
+files below.
+
+### Files
+
+Everything is written next to the song file:
+
+* **Marks**: one file per song, `<song file name>.feedback.json` (e.g.
+  `Artist - Title.feedback.json` for `Artist - Title.txt`). It is read
+  when the song starts and rewritten whenever a mark is saved or removed;
+  it is deleted when the last mark is removed (and no marks of older
+  charts are kept in it).
+* **Pitch log**: one file per run in the folder `feedback` next to the
+  song file, written when the song ends (also when it is left with
+  Escape, when a medley moves on to the next song, or when the game is
+  closed during the song). The file name is the time stamp followed by
+  artist and title, e.g. `20261204_201500_Artist_-_Title.json`. Nothing
+  is written if nobody sang and no line was marked.
+
+Files are written to a temporary `.tmp` file first and then moved over
+the target, so no half written file is left behind. If the song folder is
+not writable (the temporary file cannot be created), both go to the
+`feedback` folder in the game's user data folder (next to `screenshots`)
+instead: the pitch log with the same name, the marks as
+`Artist_-_Title_<8 hex digits>.feedback.json`, where the hex digits are
+the start of the MD5 digest of the song file path, so songs with the same
+name in different folders do not share a file. When a song starts, its
+marks are read from the song folder, or else from the user data folder;
+once they can be written to the song folder again, the file in the user
+data folder is removed. A marks file that cannot be read is not
+overwritten but renamed to `....feedback.json.broken1` (2, 3, ...) when
+the next mark is saved.
+
+Restarting a song with R drops its pitch log so far; saved marks stay.
+Jumping between lines with the cursor keys keeps the pitch log: lines
+that are sung again add their beats again, with the same beat numbers.
+
+### Format of the marks file
+
+```json
+{
+  "schema": 2,
+  "kind": "marks",
+  "game": "UltraStar WorldParty 24.09",
+  "created": "2026-12-09T01:18:06",
+  "modified": "2026-12-09T01:24:50",
+  "song": {
+    "artist": "Artist", "title": "Title",
+    "file": "D:\\Songs\\Artist - Title\\Artist - Title.txt",
+    "chartDigest": "ca00b7f8d9fed41dd0dbe0fc9957ffd4",
+    "md5": "3f54fb6dae6ef450d4c02322abd48209",
+    "duet": false,
+    "lineCounts": [100]
+  },
+  "categoryNames": ["timing", "pitch", "notSung", "other"],
+  "marks": [
+    {"part": 1, "lineNumber": 5, "line": 4, "startBeat": 596, "endBeat": 668,
+     "text": "lyrics ~ of ~ the line ", "categories": ["pitch"],
+     "comment": "first line\nsecond line", "created": "2026-12-09T01:20:44",
+     "modified": "2026-12-09T01:24:50"}
+  ],
+  "previousCharts": [
+    {"chartDigest": "cfbf7843f4eb8ef07934c1a0e66dfe09", "archived": "2026-12-09T01:24:42",
+     "marks": [ ... ]}
+  ]
+}
+```
+
+* `created` / `modified`: local time (ISO 8601) of the file and, per
+  mark, of the mark.
+* `song.chartDigest`: MD5 digest of the bytes of the song file when the
+  marks were made. `song.md5` is the value the game uses for its scores
+  (see the pitch log), `lineCounts` the number of lines of each part.
+* `marks`: per marked line the chart `part` (1 for `P1` or a song that is
+  no duet, 2 for `P2`; marks belong to the part, not to the track, so they
+  stay right when the duet parts are swapped in the song menu),
+  `lineNumber` (1-based, as shown in the sing screen) and `line` (0-based
+  index of the line within the part), `startBeat` and `endBeat` (start of
+  the first note, end of the last note, exclusive), the lyric `text` of
+  the line, the `categories` (names from `categoryNames`: `timing` lyrics
+  or syllables at the wrong time, `pitch` pitch or octave wrong, `notSung`
+  notes where nothing is sung, `other`) and the `comment` (may be empty
+  and may contain line breaks).
+* `previousCharts`: marks that were made for another version of the song
+  file. When a song starts and the digest of its file differs from
+  `chartDigest`, the marks are not shown on the new lines: they are moved
+  here with their `chartDigest` and the time they were `archived`, and
+  the current chart starts without marks (the file is rewritten on the
+  next save). If the song file is changed back to a version found here,
+  its marks are taken back.
+
+### Format of the pitch log
+
+* `schema` (currently 2), `kind` (`pitchLog`), `game` (version),
+  `created` (local time).
+* `song`: `artist`, `title`, `file` (full path of the song file),
+  `chartDigest` (as in the marks file), `md5`, `bpm` and `gap` as used by
+  the game: a beat starts at `gap / 1000 + beat * 60 / bpm` seconds (`bpm`
+  is four times the value in the song file), `duet`, and `trackParts`:
+  the chart part (1 for `P1`, 2 for `P2`) sung on each track, e.g. `[2,
+  1]` when the duet parts were swapped in the song menu (`[1]` for songs
+  that are no duets). `md5` is the value the game uses for its scores: on
+  Windows a digest of the body lines of the song file (notes, line
+  breaks, part markers) as the parser read them, not of the whole file,
+  `unknown` on other systems. It is not comparable to a digest of the
+  file and not meant to identify a chart; `chartDigest` is.
 * `source`: `microphone`, or `vocals` when the developer option
   `VocalsInput` analyzed the song's `#VOCALS` track instead.
 * `lineSeeks`: the number of jumps between lines; when it is not 0,
@@ -176,10 +289,12 @@ temporary `.json.tmp` file first and renamed when complete. Its fields:
   `2 - level`) and `forcedHits` (true for a player with level 3
   (training), whose every compared note counts as hit in every mode, so
   `hit` says nothing about the pitch).
-* `markLines` and `marks`: per mark the song `time` in seconds, the
-  `beat` when the key was pressed, the `track` (0 or 1 in duets),
-  the `line` index, `startBeat` and `endBeat` of the line's notes and
-  the line's lyric `text`.
+* `markLines`, `marksFile` (path of the marks file of the song, `null` if
+  there is none) and `marks`: what was done in the dialog during this
+  run, in order: `action` (`saved` or `removed`), the song `time` in
+  seconds and the `beat` when M was pressed, the `track` (0 or 1 in
+  duets), `part`, `lineNumber`, `line`, `startBeat`, `endBeat`, `text`,
+  `categories` and `comment` as in the marks file.
 * `pitchLog` and `beats`: one array per beat and player with the fields
   named in `beatFields`: `[beat, player, track, toneAbs, chartTone,
   noteType, hit]`. `toneAbs` is the detected tone before it is moved to
@@ -196,14 +311,19 @@ temporary `.json.tmp` file first and renamed when complete. Its fields:
   later to make up for the microphone latency). Beats without a
   detected tone and without a chart note are left out.
 
-Both parts can be switched off in `config.ini`; with both off nothing is
-recorded or written:
+### Switches
+
+Both parts can be switched off in `config.ini`:
 
 ```ini
 [Feedback]
 MarkLines=On
 PitchLog=On
 ```
+
+With `MarkLines=Off`, M does nothing and no marks file is read or
+written. With `PitchLog=Off`, no pitch log is written (the marks file is
+still kept). With both off nothing is recorded or written.
 
 ## Support and contact
 Visit our [official website](https://ultrastar-es.org) where you can find tutorials, songs, contests and more

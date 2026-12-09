@@ -1497,6 +1497,9 @@ begin
   if (Ini.SingScores = 1) or (Party.bPartyGame) then
     ScreenSing.Scores.Draw;
 
+  // developer mode: number of the current line (sing feedback)
+  ScreenSing.DrawFeedbackOverlay();
+
   FadeMessage();
 
   // draw pausepopup
@@ -1504,12 +1507,18 @@ begin
   // maybe someone could find a better solution
   if ScreenSing.Paused then
   begin
-    ScreenSing.Statics[StaticPausePopup].Texture.Z := 1;
-    ScreenSing.Statics[StaticPausePopup].Visible := true;
-    ScreenSing.Statics[StaticPausePopup].Draw;
-    ScreenSing.Statics[StaticPausePopup].Visible := false;
+    // the comment dialog of the sing feedback replaces the pause popup
+    if (not ScreenSing.FeedbackDialog.Visible) then
+    begin
+      ScreenSing.Statics[StaticPausePopup].Texture.Z := 1;
+      ScreenSing.Statics[StaticPausePopup].Visible := true;
+      ScreenSing.Statics[StaticPausePopup].Draw;
+      ScreenSing.Statics[StaticPausePopup].Visible := false;
+    end;
     SDL_Delay(33);//wait a bit to save electricity...
   end;
+
+  ScreenSing.FeedbackDialog.Draw();
 
   Result := true;
 end;

@@ -24,9 +24,17 @@ unit USingFeedback;
 
 {**
  * Sing feedback: records what the players tell about a chart while singing
- * (lines marked as wrong) and the detected pitch of every beat, and writes
- * both into one JSON file per song in the feedback folder. Only pitch
- * numbers are stored, never audio.
+ * and the detected pitch of every beat.
+ *
+ * - Marks: lines marked as wrong, with categories and a comment. They are
+ *   kept in one file per song next to the song file
+ *   (<song file name>.feedback.json), loaded when the song starts and
+ *   rewritten whenever a mark is saved or removed.
+ * - Pitch log: one file per run in the "feedback" folder next to the song
+ *   file, written when the song ends.
+ *
+ * If the song folder is not writable, both go to the feedback folder in the
+ * user data folder instead. Only pitch numbers are stored, never audio.
  *}
 
 interface
@@ -39,18 +47,43 @@ interface
 
 uses
   SysUtils,
+  fpjson,
   UMusic,
+  UPath,
   USong;
 
 type
+  TFeedbackCategory = (fcTiming, fcPitch, fcNotSung, fcOther);
+  TFeedbackCategories = set of TFeedbackCategory;
+
+  { A marked line as kept in the marks file of the song. }
+  TFeedbackComment = record
+    Part:       integer;    // chart part: 1 (P1, or no duet) or 2 (P2)
+    LineIndex:  integer;    // 0-based index of the line within the part
+    StartBeat:  integer;    // start of the first note of the line
+    EndBeat:    integer;    // end of the last note of the line
+    Text:       UTF8String; // lyrics of the line
+    Categories: TFeedbackCategories;
+    Comment:    UTF8String;
+    Created:    UTF8String; // local time, ISO 8601
+    Modified:   UTF8String;
+  end;
+
+  TFeedbackMarkAction = (fmaSaved, fmaRemoved);
+
+  { A mark saved or removed during the current run (pitch log file). }
   TFeedbackMark = record
-    Time:      real;    // song time in seconds when the key was pressed
-    Beat:      integer; // beat when the key was pressed
-    Track:     integer; // track (CP) of the marked line
-    LineIndex: integer;
-    StartBeat: integer; // start of the first note of the line
-    EndBeat:   integer; // end of the last note of the line
-    Text:      UTF8String;
+    Action:     TFeedbackMarkAction;
+    Time:       real;    // song time in seconds when the key was pressed
+    Beat:       integer; // beat when the key was pressed
+    Track:      integer; // track (CP) of the marked line
+    Part:       integer;
+    LineIndex:  integer;
+    StartBeat:  integer;
+    EndBeat:    integer;
+    Text:       UTF8String;
+    Categories: TFeedbackCategories;
+    Comment:    UTF8String;
   end;
 
   TFeedbackBeat = record
@@ -78,30 +111,69 @@ type
       fPitchLog:    boolean;
       fFromVocals:  boolean;
       fPartsSwapped: boolean; // duet: track 0 holds the second part of the chart
+      fSong:        TSong;
+      fChartDigest: UTF8String; // md5 of the bytes of the song file
+
+      // marks file of the song
+      fComments:       array of TFeedbackComment;
+      fPreviousCharts: TJSONArray; // marks of older versions of the chart, kept as read
+      fMarksCreated:   UTF8String;
+      fMarksFile:      IPath; // where the marks were loaded from or last written to
+      fBrokenFile:     IPath; // marks file that could not be read, moved aside on save
+
+      // pitch log of the current run
       fMarks:       array of TFeedbackMark;
       fBeats:       array of TFeedbackBeat;
       fBeatCount:   integer;
       fVoicedCount: integer; // number of logged beats with a valid tone
       fSeekCount:   integer; // jumps to another line (line seek)
 
-      procedure WriteFile(Song: TSong; const Players: array of TFeedbackPlayer);
+      procedure ClearComments();
+      procedure LoadMarks();
+      function ReadMarksFile(const FileName: IPath): boolean;
+      function WriteMarksFile(): boolean;
+      function MarksJson(): UTF8String;
+      function SongMarksFile(): IPath;
+      function FallbackMarksFile(): IPath;
+      function FindComment(Part, LineIndex: integer): integer;
+      procedure AddRunMark(Action: TFeedbackMarkAction; Track, LineIndex, Beat: integer;
+          Time: real; const Comment: TFeedbackComment);
+      procedure WritePitchLog(const Players: array of TFeedbackPlayer);
     public
-      { Starts recording a new song, reads the settings. PartsSwapped: the
-        duet parts were swapped when the song was loaded. }
-      procedure StartSong(FromVocals, PartsSwapped: boolean);
-      { Drops everything recorded for the current song (song restarted). }
+      constructor Create();
+      destructor Destroy(); override;
+
+      { Starts recording a new song, reads the settings and loads the marks
+        of the song. PartsSwapped: the duet parts were swapped when the song
+        was loaded. }
+      procedure StartSong(Song: TSong; FromVocals, PartsSwapped: boolean);
+      { Drops the pitch log of the current run (song restarted). Saved marks
+        stay. }
       procedure Clear();
       { Counts a jump to another line; the recorded data is kept. }
       procedure NoteSeek();
-      { Marks a line as wrong. Returns false if the line is already marked or
-        marking is switched off. }
-      function MarkLine(Track, LineIndex, Beat: integer; Time: real; const Line: TLine): boolean;
+
+      { Chart part (1 or 2) sung on the track. }
+      function PartOfTrack(Track: integer): integer;
+      { True if the line of the track is marked. }
+      function IsLineMarked(Track, LineIndex: integer): boolean;
+      { Categories and comment of a marked line; false if it is not marked. }
+      function GetMark(Track, LineIndex: integer; out Categories: TFeedbackCategories;
+          out Comment: UTF8String): boolean;
+      { Marks a line (or changes its mark) and writes the marks file. Returns
+        false if marking is switched off or the file could not be written. }
+      function SaveMark(Track, LineIndex, Beat: integer; Time: real; const Line: TLine;
+          Categories: TFeedbackCategories; const Comment: UTF8String): boolean;
+      { Removes the mark of a line and writes the marks file. Returns false
+        if the line was not marked or the file could not be written. }
+      function RemoveMark(Track, LineIndex, Beat: integer; Time: real): boolean;
+
       { Logs the detection of one beat of one player. Fragment is the chart
         note active on that beat or nil. }
       procedure LogBeat(Beat, Player, Track: integer; ToneValid: boolean;
           ToneAbs: integer; Fragment: PLineFragment; Hit: boolean);
-      { Writes the file of the current song (if anything was recorded) and
-        stops recording. Safe to call more than once. }
+      { Writes the pitch log of the current run (if anything was recorded)
+        and stops recording. Safe to call more than once. }
       procedure FinishSong(Song: TSong; const Players: array of TFeedbackPlayer);
 
       function MarkLinesEnabled(): boolean;
@@ -109,6 +181,12 @@ type
 
       property Recording: boolean read fRecording;
   end;
+
+const
+  FEEDBACK_CATEGORY_NAMES: array [TFeedbackCategory] of UTF8String = (
+    'timing', 'pitch', 'notSung', 'other');
+  // the longest comment that can be typed, in characters
+  FEEDBACK_MAX_COMMENT_LENGTH = 2000;
 
 function SingFeedback(): TSingFeedback;
 
@@ -119,17 +197,26 @@ function LineEndBeat(const Line: TLine): integer;
 implementation
 
 uses
+  {$IFDEF MSWINDOWS}
+  Windows,
+  {$ENDIF}
   Classes,
+  jsonparser,
+  MD5,
   UConfig,
   UIni,
   ULog,
-  UPath,
   UPathUtils;
 
 const
-  FEEDBACK_SCHEMA = 1;
+  FEEDBACK_SCHEMA = 2;
   INITIAL_BEAT_CAPACITY = 4096;
   MAX_NAME_LENGTH = 80;
+  MARKS_FILE_SUFFIX = '.feedback.json';
+  PITCH_LOG_FOLDER = 'feedback';
+  {$IFDEF MSWINDOWS}
+  MOVEFILE_WRITE_THROUGH_FLAG = $8; // not declared by the Windows unit of FPC 3.2
+  {$ENDIF}
 
 var
   singleton_SingFeedback: TSingFeedback = nil;
@@ -159,16 +246,206 @@ begin
       Result := Line.Note[Index].Start + Line.Note[Index].Length;
 end;
 
+{ helpers }
+
+function FormatSettingsJson(): TFormatSettings;
+begin
+  // locale independent numbers and ISO 8601 times
+  Result := DefaultFormatSettings;
+  Result.DecimalSeparator := '.';
+  Result.TimeSeparator := ':';
+  Result.DateSeparator := '-';
+end;
+
+function IsoTime(Time: TDateTime): UTF8String;
+begin
+  Result := FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Time, FormatSettingsJson());
+end;
+
+{ Escapes a UTF-8 string for JSON and adds the quotes. }
+function JsonString(const Value: UTF8String): UTF8String;
+var
+  Index: integer;
+  C: AnsiChar;
+begin
+  Result := '"';
+  for Index := 1 to Length(Value) do
+  begin
+    C := Value[Index];
+    case C of
+      '"':  Result := Result + '\"';
+      '\':  Result := Result + '\\';
+      #8:   Result := Result + '\b';
+      #9:   Result := Result + '\t';
+      #10:  Result := Result + '\n';
+      #12:  Result := Result + '\f';
+      #13:  Result := Result + '\r';
+      #0..#7, #11, #14..#31:
+            Result := Result + '\u' + IntToHex(Ord(C), 4);
+      else
+        Result := Result + C;
+    end;
+  end;
+  Result := Result + '"';
+end;
+
+function JsonBool(Value: boolean): UTF8String;
+begin
+  if (Value) then
+    Result := 'true'
+  else
+    Result := 'false';
+end;
+
+function JsonCategories(Categories: TFeedbackCategories): UTF8String;
+var
+  Category: TFeedbackCategory;
+begin
+  Result := '[';
+  for Category := Low(TFeedbackCategory) to High(TFeedbackCategory) do
+    if (Category in Categories) then
+    begin
+      if (Length(Result) > 1) then
+        Result := Result + ', ';
+      Result := Result + JsonString(FEEDBACK_CATEGORY_NAMES[Category]);
+    end;
+  Result := Result + ']';
+end;
+
+function NoteTypeName(NoteType: TNoteType): UTF8String;
+begin
+  case NoteType of
+    ntFreestyle: Result := 'freestyle';
+    ntNormal:    Result := 'normal';
+    ntGolden:    Result := 'golden';
+    ntRap:       Result := 'rap';
+    ntRapGolden: Result := 'rapgolden';
+    else         Result := 'unknown';
+  end;
+end;
+
+{ Keeps letters, digits, space, '-' and '_' of ASCII, so the name is valid
+  on every file system regardless of the encoding. }
+function SanitizeFileName(const Name: UTF8String): UTF8String;
+var
+  Index: integer;
+  C: AnsiChar;
+begin
+  Result := '';
+  for Index := 1 to Length(Name) do
+  begin
+    C := Name[Index];
+    if C in ['A'..'Z', 'a'..'z', '0'..'9', '-', '_'] then
+      Result := Result + C
+    else if (C = ' ') and (Length(Result) > 0) and (Result[Length(Result)] <> '_') then
+      Result := Result + '_';
+    if (Length(Result) >= MAX_NAME_LENGTH) then
+      Break;
+  end;
+  if (Result = '') then
+    Result := 'song';
+end;
+
+{ Reads a whole file, false if it cannot be read. }
+function ReadWholeFile(const FileName: IPath; out Data: RawByteString): boolean;
+var
+  Stream: TBinaryFileStream;
+begin
+  Result := false;
+  Data := '';
+  try
+    Stream := TBinaryFileStream.Create(FileName, fmOpenRead or fmShareDenyWrite);
+    try
+      SetLength(Data, Stream.Size);
+      if (Length(Data) > 0) then
+        Stream.ReadBuffer(Data[1], Length(Data));
+      Result := true;
+    finally
+      Stream.Free;
+    end;
+  except
+    on E: Exception do
+      Data := '';
+  end;
+  // the files are UTF-8, no conversion when passed on as a string
+  SetCodePage(Data, CP_UTF8, false);
+end;
+
+{ Moves Source to Target, replacing Target if it exists. }
+function ReplaceFile(const Source, Target: IPath): boolean;
+begin
+  {$IFDEF MSWINDOWS}
+  Result := MoveFileExW(PWideChar(Source.ToWide()), PWideChar(Target.ToWide()),
+      MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH_FLAG);
+  {$ELSE}
+  // rename replaces the target on POSIX systems
+  Result := Source.Rename(Target);
+  {$ENDIF}
+end;
+
+{ Writes Data to a temporary file next to Target and moves it over Target,
+  so no half written file is left behind. Returns false if the folder is
+  not writable or anything else fails. }
+function WriteFileSafely(const Target: IPath; const Data: RawByteString): boolean;
+var
+  TempName: IPath;
+  Stream:   TBinaryFileStream;
+begin
+  Result := false;
+  TempName := Target.GetPath().Append(Target.GetName().ToUTF8() + '.tmp');
+  try
+    Stream := TBinaryFileStream.Create(TempName, fmCreate);
+    try
+      if (Length(Data) > 0) then
+        Stream.WriteBuffer(Data[1], Length(Data));
+    finally
+      Stream.Free;
+    end;
+    Result := ReplaceFile(TempName, Target);
+  except
+    on E: Exception do
+      Result := false;
+  end;
+  if (not Result) and TempName.Exists() then
+    TempName.DeleteFile();
+end;
+
 { TSingFeedback }
 
-procedure TSingFeedback.StartSong(FromVocals, PartsSwapped: boolean);
+constructor TSingFeedback.Create();
+begin
+  inherited Create;
+  fPreviousCharts := TJSONArray.Create();
+  fMarksFile := PATH_NONE;
+  fBrokenFile := PATH_NONE;
+end;
+
+destructor TSingFeedback.Destroy();
+begin
+  FreeAndNil(fPreviousCharts);
+  inherited;
+end;
+
+procedure TSingFeedback.StartSong(Song: TSong; FromVocals, PartsSwapped: boolean);
+var
+  Data: RawByteString;
 begin
   Clear();
+  ClearComments();
   fMarkLines := (Ini.FeedbackMarkLines = 1);
   fPitchLog := (Ini.FeedbackPitchLog = 1);
   fFromVocals := FromVocals;
   fPartsSwapped := PartsSwapped;
+  fSong := Song;
+  fChartDigest := '';
+  Data := '';
+  // the digest tells the chart versions apart, see ReadMarksFile
+  if (Song <> nil) and (fMarkLines or fPitchLog) and
+     ReadWholeFile(Song.Path.Append(Song.FileName), Data) and (Length(Data) > 0) then
+    fChartDigest := MD5Print(MD5Buffer(Data[1], Length(Data)));
   fRecording := true;
+  if (fMarkLines) then
+    LoadMarks();
 end;
 
 function TSingFeedback.MarkLinesEnabled(): boolean;
@@ -190,34 +467,486 @@ begin
   fSeekCount := 0;
 end;
 
+procedure TSingFeedback.ClearComments();
+begin
+  SetLength(fComments, 0);
+  fPreviousCharts.Clear();
+  fMarksCreated := '';
+  fMarksFile := PATH_NONE;
+  fBrokenFile := PATH_NONE;
+end;
+
 procedure TSingFeedback.NoteSeek();
 begin
   if (fRecording) then
     Inc(fSeekCount);
 end;
 
-function TSingFeedback.MarkLine(Track, LineIndex, Beat: integer; Time: real; const Line: TLine): boolean;
+function TSingFeedback.PartOfTrack(Track: integer): integer;
+begin
+  if (fSong = nil) or (not fSong.isDuet) then
+    Result := 1
+  else if (fPartsSwapped) then
+    Result := 2 - Track
+  else
+    Result := Track + 1;
+end;
+
+{ The marks file next to the song file: the song file name with the
+  extension replaced, e.g. "Artist - Title.feedback.json". }
+function TSingFeedback.SongMarksFile(): IPath;
+begin
+  Result := fSong.Path.Append(fSong.FileName.SetExtension('').ToUTF8() + MARKS_FILE_SUFFIX);
+end;
+
+{ The marks file in the user data folder, used if the song folder is not
+  writable: artist and title plus a short digest of the song file path, so
+  songs with the same name in different folders do not share it. }
+function TSingFeedback.FallbackMarksFile(): IPath;
+var
+  PathDigest: UTF8String;
+begin
+  if (FeedbackPath = nil) or FeedbackPath.IsUnset then
+  begin
+    Result := PATH_NONE;
+    Exit;
+  end;
+  PathDigest := Copy(MD5Print(MD5String(fSong.Path.Append(fSong.FileName).ToUTF8())), 1, 8);
+  Result := FeedbackPath.Append(SanitizeFileName(fSong.Artist + ' - ' + fSong.Title) +
+      '_' + PathDigest + MARKS_FILE_SUFFIX);
+end;
+
+procedure TSingFeedback.LoadMarks();
+var
+  FileName: IPath;
+begin
+  if (fSong = nil) then
+    Exit;
+  // the song folder first, then the user data folder
+  FileName := SongMarksFile();
+  if (not FileName.IsFile()) then
+    FileName := FallbackMarksFile();
+  if (FileName.IsUnset) or (not FileName.IsFile()) then
+    Exit;
+
+  if ReadMarksFile(FileName) then
+  begin
+    fMarksFile := FileName;
+    Log.LogStatus('Sing feedback marks read from ' + FileName.ToNative, 'TSingFeedback.LoadMarks');
+  end
+  else
+  begin
+    // do not overwrite what could not be read, it is moved aside on save
+    ClearComments();
+    fBrokenFile := FileName;
+    Log.LogWarn('Could not read the sing feedback marks in ' + FileName.ToNative, 'TSingFeedback.LoadMarks');
+  end;
+end;
+
+function CategoriesFromJson(Data: TJSONData): TFeedbackCategories;
+var
+  Index:    integer;
+  Category: TFeedbackCategory;
+begin
+  Result := [];
+  if (Data = nil) or (Data.JSONType <> jtArray) then
+    Exit;
+  for Index := 0 to Data.Count - 1 do
+    if (Data.Items[Index].JSONType = jtString) then
+      for Category := Low(TFeedbackCategory) to High(TFeedbackCategory) do
+        if (Data.Items[Index].AsString = FEEDBACK_CATEGORY_NAMES[Category]) then
+          Include(Result, Category);
+end;
+
+function TSingFeedback.ReadMarksFile(const FileName: IPath): boolean;
+var
+  Data:       RawByteString;
+  Root:       TJSONData;
+  RootObject: TJSONObject;
+  Song:       TJSONObject;
+  Marks:      TJSONArray;
+  Mark:       TJSONObject;
+  Previous:   TJSONArray;
+  OwnedMarks: TJSONArray; // marks taken back from an older chart
+  Archived:   TJSONObject;
+  FileDigest: UTF8String;
+  Index:      integer;
+  Count:      integer;
+
+  function StrOf(Obj: TJSONObject; const Name: UTF8String): UTF8String;
+  var
+    Item: TJSONData;
+  begin
+    Item := Obj.Find(Name);
+    if (Item <> nil) and (Item.JSONType = jtString) then
+      Result := Item.AsString
+    else
+      Result := '';
+  end;
+
+  function IntOf(Obj: TJSONObject; const Name: UTF8String; Default: integer): integer;
+  var
+    Item: TJSONData;
+  begin
+    Item := Obj.Find(Name);
+    if (Item <> nil) and (Item.JSONType = jtNumber) then
+      Result := Item.AsInteger
+    else
+      Result := Default;
+  end;
+
+  function ArrayOf(Obj: TJSONObject; const Name: UTF8String): TJSONArray;
+  var
+    Item: TJSONData;
+  begin
+    Item := Obj.Find(Name);
+    if (Item <> nil) and (Item.JSONType = jtArray) then
+      Result := TJSONArray(Item)
+    else
+      Result := nil;
+  end;
+
+begin
+  Result := false;
+  OwnedMarks := nil;
+  Root := nil;
+  if not ReadWholeFile(FileName, Data) then
+    Exit;
+  try
+    Root := GetJSON(Data);
+  except
+    on E: Exception do
+      Exit;
+  end;
+  try
+    if (Root = nil) or (Root.JSONType <> jtObject) then
+      Exit;
+    RootObject := TJSONObject(Root);
+
+    FileDigest := '';
+    if (RootObject.Find('song') <> nil) and (RootObject.Find('song').JSONType = jtObject) then
+    begin
+      Song := TJSONObject(RootObject.Find('song'));
+      FileDigest := StrOf(Song, 'chartDigest');
+    end;
+    fMarksCreated := StrOf(RootObject, 'created');
+
+    // marks of older charts are kept as they are
+    Previous := ArrayOf(RootObject, 'previousCharts');
+    if (Previous <> nil) then
+      for Index := 0 to Previous.Count - 1 do
+        fPreviousCharts.Add(Previous.Items[Index].Clone());
+
+    Marks := ArrayOf(RootObject, 'marks');
+    if (FileDigest <> fChartDigest) then
+    begin
+      // the chart was changed since the marks were made: keep them for the
+      // old chart, unless the current chart is an older one that comes back
+      if (Marks <> nil) and (Marks.Count > 0) then
+      begin
+        Archived := TJSONObject.Create();
+        Archived.Add('chartDigest', FileDigest);
+        Archived.Add('archived', IsoTime(Now()));
+        Archived.Add('marks', Marks.Clone());
+        fPreviousCharts.Add(Archived);
+      end;
+      Marks := nil;
+      for Index := 0 to fPreviousCharts.Count - 1 do
+        if (fPreviousCharts.Items[Index].JSONType = jtObject) and
+           (StrOf(TJSONObject(fPreviousCharts.Items[Index]), 'chartDigest') = fChartDigest) then
+        begin
+          Marks := ArrayOf(TJSONObject(fPreviousCharts.Items[Index]), 'marks');
+          if (Marks <> nil) then
+          begin
+            OwnedMarks := TJSONArray(Marks.Clone());
+            Marks := OwnedMarks;
+          end;
+          fPreviousCharts.Delete(Index);
+          Break;
+        end;
+    end;
+
+    if (Marks <> nil) then
+    begin
+      Count := 0;
+      SetLength(fComments, Marks.Count);
+      for Index := 0 to Marks.Count - 1 do
+      begin
+        if (Marks.Items[Index].JSONType <> jtObject) then
+          Continue;
+        Mark := TJSONObject(Marks.Items[Index]);
+        fComments[Count].Part := IntOf(Mark, 'part', 1);
+        fComments[Count].LineIndex := IntOf(Mark, 'line', -1);
+        if (fComments[Count].LineIndex < 0) then
+          Continue;
+        fComments[Count].StartBeat := IntOf(Mark, 'startBeat', 0);
+        fComments[Count].EndBeat := IntOf(Mark, 'endBeat', 0);
+        fComments[Count].Text := StrOf(Mark, 'text');
+        fComments[Count].Categories := CategoriesFromJson(Mark.Find('categories'));
+        fComments[Count].Comment := StrOf(Mark, 'comment');
+        fComments[Count].Created := StrOf(Mark, 'created');
+        fComments[Count].Modified := StrOf(Mark, 'modified');
+        Inc(Count);
+      end;
+      SetLength(fComments, Count);
+    end;
+    Result := true;
+  finally
+    OwnedMarks.Free;
+    Root.Free;
+  end;
+end;
+
+function TSingFeedback.MarksJson(): UTF8String;
+var
+  Index:  integer;
+  Track:  integer;
+  Counts: array [1..2] of integer;
+  Entry:  UTF8String;
+begin
+  Result := '{' + LineEnding;
+  Result := Result + '  "schema": ' + IntToStr(FEEDBACK_SCHEMA) + ',' + LineEnding;
+  Result := Result + '  "kind": "marks",' + LineEnding;
+  Result := Result + '  "game": ' + JsonString(USWPVersionStr()) + ',' + LineEnding;
+  if (fMarksCreated = '') then
+    fMarksCreated := IsoTime(Now());
+  Result := Result + '  "created": ' + JsonString(fMarksCreated) + ',' + LineEnding;
+  Result := Result + '  "modified": ' + JsonString(IsoTime(Now())) + ',' + LineEnding;
+  Result := Result + '  "song": {' + LineEnding;
+  Result := Result + '    "artist": ' + JsonString(fSong.Artist) + ',' + LineEnding;
+  Result := Result + '    "title": ' + JsonString(fSong.Title) + ',' + LineEnding;
+  Result := Result + '    "file": ' + JsonString(fSong.Path.Append(fSong.FileName).ToUTF8()) + ',' + LineEnding;
+  Result := Result + '    "chartDigest": ' + JsonString(fChartDigest) + ',' + LineEnding;
+  Result := Result + '    "md5": ' + JsonString(fSong.MD5) + ',' + LineEnding;
+  Result := Result + '    "duet": ' + JsonBool(fSong.isDuet) + ',' + LineEnding;
+  // number of lines of each chart part
+  Counts[1] := 0;
+  Counts[2] := 0;
+  for Track := 0 to High(fSong.Lines) do
+    if (Track <= 1) and ((Track = 0) or fSong.isDuet) then
+      Counts[PartOfTrack(Track)] := Length(fSong.Lines[Track].Line);
+  if (fSong.isDuet) then
+    Result := Result + '    "lineCounts": [' + IntToStr(Counts[1]) + ', ' + IntToStr(Counts[2]) + ']' + LineEnding
+  else
+    Result := Result + '    "lineCounts": [' + IntToStr(Counts[1]) + ']' + LineEnding;
+  Result := Result + '  },' + LineEnding;
+  Result := Result + '  "categoryNames": ' + JsonCategories([Low(TFeedbackCategory)..High(TFeedbackCategory)]) + ',' + LineEnding;
+
+  Result := Result + '  "marks": [';
+  for Index := 0 to High(fComments) do
+  begin
+    if (Index > 0) then
+      Result := Result + ',';
+    with fComments[Index] do
+      Result := Result + LineEnding + '    {"part": ' + IntToStr(Part) +
+          ', "lineNumber": ' + IntToStr(LineIndex + 1) +
+          ', "line": ' + IntToStr(LineIndex) +
+          ', "startBeat": ' + IntToStr(StartBeat) +
+          ', "endBeat": ' + IntToStr(EndBeat) +
+          ', "text": ' + JsonString(Text) +
+          ', "categories": ' + JsonCategories(Categories) +
+          ', "comment": ' + JsonString(Comment) +
+          ', "created": ' + JsonString(Created) +
+          ', "modified": ' + JsonString(Modified) + '}';
+  end;
+  Result := Result + LineEnding + '  ],' + LineEnding;
+
+  Result := Result + '  "previousCharts": [';
+  for Index := 0 to fPreviousCharts.Count - 1 do
+  begin
+    if (Index > 0) then
+      Result := Result + ',';
+    Entry := fPreviousCharts.Items[Index].AsJSON;
+    Result := Result + LineEnding + '    ' + Entry;
+  end;
+  Result := Result + LineEnding + '  ]' + LineEnding;
+  Result := Result + '}' + LineEnding;
+end;
+
+function TSingFeedback.WriteMarksFile(): boolean;
+var
+  Data:     UTF8String;
+  Target:   IPath;
+  Fallback: IPath;
+  Aside:    IPath;
+  Suffix:   integer;
+begin
+  Result := false;
+  if (fSong = nil) then
+    Exit;
+  Data := MarksJson();
+
+  // a marks file that could not be read is kept under another name
+  if (fBrokenFile.IsSet) then
+  begin
+    Suffix := 1;
+    repeat
+      Aside := fBrokenFile.GetPath().Append(fBrokenFile.GetName().ToUTF8() + '.broken' + IntToStr(Suffix));
+      Inc(Suffix);
+    until not Aside.Exists();
+    if fBrokenFile.Rename(Aside) then
+      Log.LogWarn('Unreadable sing feedback marks moved to ' + Aside.ToNative, 'TSingFeedback.WriteMarksFile');
+    fBrokenFile := PATH_NONE;
+  end;
+
+  Fallback := FallbackMarksFile();
+  // the last mark removed and no marks of older charts: no file is left behind
+  if (Length(fComments) = 0) and (fPreviousCharts.Count = 0) then
+  begin
+    Result := true;
+    Target := SongMarksFile();
+    if Target.IsFile() and not Target.DeleteFile() then
+      Result := false;
+    if (Fallback.IsSet) and Fallback.IsFile() and not Fallback.DeleteFile() then
+      Result := false;
+    if (Result) then
+    begin
+      fMarksFile := PATH_NONE;
+      Log.LogStatus('Sing feedback marks of ' + fSong.Path.Append(fSong.FileName).ToNative + ' removed',
+          'TSingFeedback.WriteMarksFile');
+    end
+    else
+      Log.LogWarn('Could not remove the sing feedback marks of ' + fSong.Path.Append(fSong.FileName).ToNative,
+          'TSingFeedback.WriteMarksFile');
+    Exit;
+  end;
+
+  // the song folder first; writing the temporary file shows whether it is writable
+  Target := SongMarksFile();
+  if WriteFileSafely(Target, Data) then
+  begin
+    Result := true;
+    // marks read from the user data folder now live in the song folder
+    if (Fallback.IsSet) and (fMarksFile.IsSet) and fMarksFile.Equals(Fallback) and Fallback.IsFile() then
+      Fallback.DeleteFile();
+  end
+  else if (Fallback.IsSet) then
+  begin
+    Target := Fallback;
+    if (FeedbackPath.IsDirectory or FeedbackPath.CreateDirectory(true)) then
+      Result := WriteFileSafely(Target, Data);
+  end;
+
+  if (Result) then
+  begin
+    fMarksFile := Target;
+    Log.LogStatus('Sing feedback marks written to ' + Target.ToNative, 'TSingFeedback.WriteMarksFile');
+  end
+  else
+    Log.LogWarn('Could not write the sing feedback marks of ' + fSong.Path.Append(fSong.FileName).ToNative,
+        'TSingFeedback.WriteMarksFile');
+end;
+
+function TSingFeedback.FindComment(Part, LineIndex: integer): integer;
 var
   Index: integer;
+begin
+  for Index := 0 to High(fComments) do
+    if (fComments[Index].Part = Part) and (fComments[Index].LineIndex = LineIndex) then
+    begin
+      Result := Index;
+      Exit;
+    end;
+  Result := -1;
+end;
+
+function TSingFeedback.IsLineMarked(Track, LineIndex: integer): boolean;
+begin
+  Result := MarkLinesEnabled and (FindComment(PartOfTrack(Track), LineIndex) >= 0);
+end;
+
+function TSingFeedback.GetMark(Track, LineIndex: integer; out Categories: TFeedbackCategories;
+    out Comment: UTF8String): boolean;
+var
+  Index: integer;
+begin
+  Categories := [];
+  Comment := '';
+  Index := -1;
+  if (MarkLinesEnabled) then
+    Index := FindComment(PartOfTrack(Track), LineIndex);
+  Result := (Index >= 0);
+  if (Result) then
+  begin
+    Categories := fComments[Index].Categories;
+    Comment := fComments[Index].Comment;
+  end;
+end;
+
+procedure TSingFeedback.AddRunMark(Action: TFeedbackMarkAction; Track, LineIndex, Beat: integer;
+    Time: real; const Comment: TFeedbackComment);
+var
+  Index: integer;
+begin
+  Index := Length(fMarks);
+  SetLength(fMarks, Index + 1);
+  fMarks[Index].Action := Action;
+  fMarks[Index].Time := Time;
+  fMarks[Index].Beat := Beat;
+  fMarks[Index].Track := Track;
+  fMarks[Index].Part := Comment.Part;
+  fMarks[Index].LineIndex := LineIndex;
+  fMarks[Index].StartBeat := Comment.StartBeat;
+  fMarks[Index].EndBeat := Comment.EndBeat;
+  fMarks[Index].Text := Comment.Text;
+  fMarks[Index].Categories := Comment.Categories;
+  fMarks[Index].Comment := Comment.Comment;
+end;
+
+function TSingFeedback.SaveMark(Track, LineIndex, Beat: integer; Time: real; const Line: TLine;
+    Categories: TFeedbackCategories; const Comment: UTF8String): boolean;
+var
+  Index: integer;
+  Part:  integer;
+  Stamp: UTF8String;
 begin
   Result := false;
   if (not MarkLinesEnabled) or (Line.HighNote < 0) then
     Exit;
 
-  for Index := 0 to High(fMarks) do
-    if (fMarks[Index].Track = Track) and (fMarks[Index].LineIndex = LineIndex) then
-      Exit;
+  Part := PartOfTrack(Track);
+  Stamp := IsoTime(Now());
+  Index := FindComment(Part, LineIndex);
+  if (Index < 0) then
+  begin
+    Index := Length(fComments);
+    SetLength(fComments, Index + 1);
+    fComments[Index].Part := Part;
+    fComments[Index].LineIndex := LineIndex;
+    fComments[Index].Created := Stamp;
+  end;
+  fComments[Index].StartBeat := Line.Note[0].Start;
+  fComments[Index].EndBeat := LineEndBeat(Line);
+  fComments[Index].Text := Line.Lyric;
+  fComments[Index].Categories := Categories;
+  fComments[Index].Comment := Comment;
+  fComments[Index].Modified := Stamp;
 
-  Index := Length(fMarks);
-  SetLength(fMarks, Index + 1);
-  fMarks[Index].Time := Time;
-  fMarks[Index].Beat := Beat;
-  fMarks[Index].Track := Track;
-  fMarks[Index].LineIndex := LineIndex;
-  fMarks[Index].StartBeat := Line.Note[0].Start;
-  fMarks[Index].EndBeat := LineEndBeat(Line);
-  fMarks[Index].Text := Line.Lyric;
-  Result := true;
+  AddRunMark(fmaSaved, Track, LineIndex, Beat, Time, fComments[Index]);
+  Result := WriteMarksFile();
+end;
+
+function TSingFeedback.RemoveMark(Track, LineIndex, Beat: integer; Time: real): boolean;
+var
+  Index: integer;
+  Last:  integer;
+begin
+  Result := false;
+  if (not MarkLinesEnabled) then
+    Exit;
+  Index := FindComment(PartOfTrack(Track), LineIndex);
+  if (Index < 0) then
+    Exit;
+
+  AddRunMark(fmaRemoved, Track, LineIndex, Beat, Time, fComments[Index]);
+  Last := High(fComments);
+  while (Index < Last) do
+  begin
+    fComments[Index] := fComments[Index + 1];
+    Inc(Index);
+  end;
+  SetLength(fComments, Last);
+  Result := WriteMarksFile();
 end;
 
 procedure TSingFeedback.LogBeat(Beat, Player, Track: integer; ToneValid: boolean;
@@ -265,98 +994,34 @@ end;
 procedure TSingFeedback.FinishSong(Song: TSong; const Players: array of TFeedbackPlayer);
 begin
   try
-    // nothing sung and no line marked: no file
-    if fRecording and (Song <> nil) and ((Length(fMarks) > 0) or (fVoicedCount > 0)) then
-      WriteFile(Song, Players);
+    // the marks are already saved; the pitch log only if something was sung or marked
+    if fRecording and fPitchLog and (Song <> nil) and (Song = fSong) and
+       ((Length(fMarks) > 0) or (fVoicedCount > 0)) then
+      WritePitchLog(Players);
   except
     on E: Exception do
       Log.LogWarn('Could not write the sing feedback: ' + E.Message, 'TSingFeedback.FinishSong');
   end;
   // written once per song, a second call finds nothing to write
   Clear();
+  ClearComments();
+  fSong := nil;
   fRecording := false;
 end;
 
-{ Escapes a UTF-8 string for JSON and adds the quotes. }
-function JsonString(const Value: UTF8String): UTF8String;
-var
-  Index: integer;
-  C: AnsiChar;
-begin
-  Result := '"';
-  for Index := 1 to Length(Value) do
-  begin
-    C := Value[Index];
-    case C of
-      '"':  Result := Result + '\"';
-      '\':  Result := Result + '\\';
-      #8:   Result := Result + '\b';
-      #9:   Result := Result + '\t';
-      #10:  Result := Result + '\n';
-      #12:  Result := Result + '\f';
-      #13:  Result := Result + '\r';
-      #0..#7, #11, #14..#31:
-            Result := Result + '\u' + IntToHex(Ord(C), 4);
-      else
-        Result := Result + C;
-    end;
-  end;
-  Result := Result + '"';
-end;
-
-function JsonBool(Value: boolean): UTF8String;
-begin
-  if (Value) then
-    Result := 'true'
-  else
-    Result := 'false';
-end;
-
-function NoteTypeName(NoteType: TNoteType): UTF8String;
-begin
-  case NoteType of
-    ntFreestyle: Result := 'freestyle';
-    ntNormal:    Result := 'normal';
-    ntGolden:    Result := 'golden';
-    ntRap:       Result := 'rap';
-    ntRapGolden: Result := 'rapgolden';
-    else         Result := 'unknown';
-  end;
-end;
-
-{ Keeps letters, digits, space, '-' and '_' of ASCII, so the name is valid
-  on every file system regardless of the encoding. }
-function SanitizeFileName(const Name: UTF8String): UTF8String;
-var
-  Index: integer;
-  C: AnsiChar;
-begin
-  Result := '';
-  for Index := 1 to Length(Name) do
-  begin
-    C := Name[Index];
-    if C in ['A'..'Z', 'a'..'z', '0'..'9', '-', '_'] then
-      Result := Result + C
-    else if (C = ' ') and (Length(Result) > 0) and (Result[Length(Result)] <> '_') then
-      Result := Result + '_';
-    if (Length(Result) >= MAX_NAME_LENGTH) then
-      Break;
-  end;
-  if (Result = '') then
-    Result := 'song';
-end;
-
-procedure TSingFeedback.WriteFile(Song: TSong; const Players: array of TFeedbackPlayer);
+procedure TSingFeedback.WritePitchLog(const Players: array of TFeedbackPlayer);
 var
   Buffer:     TMemoryStream;
-  FileStream: TBinaryFileStream;
-  TempName:   IPath;
+  Data:       RawByteString;
+  Folder:     IPath;
   FileName:   IPath;
   BaseName:   UTF8String;
   FS:         TFormatSettings;
   Index:      integer;
+  Attempt:    integer;
   Suffix:     integer;
   Created:    TDateTime;
+  Written:    boolean;
 
   procedure Put(const Text: UTF8String);
   begin
@@ -370,47 +1035,29 @@ var
   end;
 
 begin
-  if (FeedbackPath = nil) or FeedbackPath.IsUnset then
-    Exit;
-  if (not FeedbackPath.IsDirectory) and (not FeedbackPath.CreateDirectory(true)) then
-  begin
-    Log.LogWarn('Feedback directory "' + FeedbackPath.ToNative + '" not available', 'TSingFeedback.WriteFile');
-    Exit;
-  end;
-
-  // locale independent numbers and ISO 8601 times
-  FS := DefaultFormatSettings;
-  FS.DecimalSeparator := '.';
-  FS.TimeSeparator := ':';
-  FS.DateSeparator := '-';
+  FS := FormatSettingsJson();
   Created := Now();
-
   BaseName := FormatDateTime('yyyymmdd"_"hhnnss', Created, FS) + '_' +
-      SanitizeFileName(Song.Artist + ' - ' + Song.Title);
-  FileName := FeedbackPath.Append(BaseName + '.json');
-  Suffix := 1;
-  while FileName.Exists do
-  begin
-    Inc(Suffix);
-    FileName := FeedbackPath.Append(BaseName + '_' + IntToStr(Suffix) + '.json');
-  end;
+      SanitizeFileName(fSong.Artist + ' - ' + fSong.Title);
 
   Buffer := TMemoryStream.Create();
   try
     Put('{' + LineEnding);
     Put('  "schema": ' + IntToStr(FEEDBACK_SCHEMA) + ',' + LineEnding);
+    Put('  "kind": "pitchLog",' + LineEnding);
     Put('  "game": ' + JsonString(USWPVersionStr()) + ',' + LineEnding);
-    Put('  "created": ' + JsonString(FormatDateTime('yyyy-mm-dd"T"hh:nn:ss', Created, FS)) + ',' + LineEnding);
+    Put('  "created": ' + JsonString(IsoTime(Created)) + ',' + LineEnding);
     Put('  "song": {' + LineEnding);
-    Put('    "artist": ' + JsonString(Song.Artist) + ',' + LineEnding);
-    Put('    "title": ' + JsonString(Song.Title) + ',' + LineEnding);
-    Put('    "file": ' + JsonString(Song.Path.Append(Song.FileName).ToUTF8()) + ',' + LineEnding);
-    Put('    "md5": ' + JsonString(Song.MD5) + ',' + LineEnding);
-    Put('    "bpm": ' + Num(Song.BPM, 4) + ',' + LineEnding);
-    Put('    "gap": ' + Num(Song.GAP, 2) + ',' + LineEnding);
-    Put('    "duet": ' + JsonBool(Song.isDuet) + ',' + LineEnding);
+    Put('    "artist": ' + JsonString(fSong.Artist) + ',' + LineEnding);
+    Put('    "title": ' + JsonString(fSong.Title) + ',' + LineEnding);
+    Put('    "file": ' + JsonString(fSong.Path.Append(fSong.FileName).ToUTF8()) + ',' + LineEnding);
+    Put('    "chartDigest": ' + JsonString(fChartDigest) + ',' + LineEnding);
+    Put('    "md5": ' + JsonString(fSong.MD5) + ',' + LineEnding);
+    Put('    "bpm": ' + Num(fSong.BPM, 4) + ',' + LineEnding);
+    Put('    "gap": ' + Num(fSong.GAP, 2) + ',' + LineEnding);
+    Put('    "duet": ' + JsonBool(fSong.isDuet) + ',' + LineEnding);
     // chart part (P1/P2) sung on each track
-    if (not Song.isDuet) then
+    if (not fSong.isDuet) then
       Put('    "trackParts": [1]' + LineEnding)
     else if (fPartsSwapped) then
       Put('    "trackParts": [2, 1]' + LineEnding)
@@ -438,19 +1085,33 @@ begin
     Put(LineEnding + '  ],' + LineEnding);
 
     Put('  "markLines": ' + JsonBool(fMarkLines) + ',' + LineEnding);
+    if (fMarksFile.IsSet) then
+      Put('  "marksFile": ' + JsonString(fMarksFile.ToUTF8()) + ',' + LineEnding)
+    else
+      Put('  "marksFile": null,' + LineEnding);
     Put('  "marks": [');
     for Index := 0 to High(fMarks) do
     begin
       if (Index > 0) then
         Put(',');
       with fMarks[Index] do
-        Put(LineEnding + '    {"time": ' + Num(Time, 3) +
+      begin
+        if (Action = fmaSaved) then
+          Put(LineEnding + '    {"action": "saved"')
+        else
+          Put(LineEnding + '    {"action": "removed"');
+        Put(', "time": ' + Num(Time, 3) +
             ', "beat": ' + IntToStr(Beat) +
             ', "track": ' + IntToStr(Track) +
+            ', "part": ' + IntToStr(Part) +
+            ', "lineNumber": ' + IntToStr(LineIndex + 1) +
             ', "line": ' + IntToStr(LineIndex) +
             ', "startBeat": ' + IntToStr(StartBeat) +
             ', "endBeat": ' + IntToStr(EndBeat) +
-            ', "text": ' + JsonString(Text) + '}');
+            ', "text": ' + JsonString(Text) +
+            ', "categories": ' + JsonCategories(Categories) +
+            ', "comment": ' + JsonString(Comment) + '}');
+      end;
     end;
     Put(LineEnding + '  ],' + LineEnding);
 
@@ -480,29 +1141,46 @@ begin
     Put(LineEnding + '  ]' + LineEnding);
     Put('}' + LineEnding);
 
-    // write a temporary file and rename it, so no half written .json
-    // file is left behind
-    TempName := FeedbackPath.Append(BaseName + '.json.tmp');
-    try
-      FileStream := TBinaryFileStream.Create(TempName, fmCreate);
-      try
-        Buffer.Position := 0;
-        FileStream.CopyFrom(Buffer, Buffer.Size);
-      finally
-        FileStream.Free;
-      end;
-      if (not TempName.Rename(FileName)) then
-        raise EInOutError.Create('Could not rename ' + TempName.ToNative + ' to ' + FileName.ToNative);
-    except
-      if (TempName.Exists) then
-        TempName.DeleteFile();
-      raise;
-    end;
+    SetLength(Data, Buffer.Size);
+    if (Buffer.Size > 0) then
+      Move(Buffer.Memory^, Data[1], Buffer.Size);
   finally
     Buffer.Free;
   end;
 
-  Log.LogStatus('Sing feedback written to ' + FileName.ToNative, 'TSingFeedback.WriteFile');
+  // the "feedback" folder next to the song file first, the one in the
+  // user data folder if the song folder is not writable
+  Written := false;
+  for Attempt := 0 to 1 do
+  begin
+    if (Attempt = 0) then
+      Folder := fSong.Path.Append(PITCH_LOG_FOLDER)
+    else
+      Folder := FeedbackPath;
+    if (Folder = nil) or Folder.IsUnset then
+      Continue;
+    if (not Folder.IsDirectory) and (not Folder.CreateDirectory(true)) then
+      Continue;
+
+    FileName := Folder.Append(BaseName + '.json');
+    Suffix := 1;
+    while FileName.Exists do
+    begin
+      Inc(Suffix);
+      FileName := Folder.Append(BaseName + '_' + IntToStr(Suffix) + '.json');
+    end;
+    if WriteFileSafely(FileName, Data) then
+    begin
+      Written := true;
+      Break;
+    end;
+  end;
+
+  if (Written) then
+    Log.LogStatus('Sing feedback written to ' + FileName.ToNative, 'TSingFeedback.WritePitchLog')
+  else
+    Log.LogWarn('Could not write the sing feedback of ' + fSong.Path.Append(fSong.FileName).ToNative,
+        'TSingFeedback.WritePitchLog');
 end;
 
 initialization
