@@ -471,6 +471,10 @@ begin
           SDL_WINDOWEVENT_RESIZED: OnWindowResized(Event.window.data1, Event.window.data2);
         end
       end;
+      SDL_KEYUP:
+        // the sing screen ignores a held key until it goes up (sing feedback dialog)
+        if (ScreenSing <> nil) then
+          ScreenSing.FeedbackKeyReleased(Event.key.keysym.scancode);
       SDL_KEYDOWN, SDL_TEXTINPUT:
         begin
           // translate CTRL-A (ASCII 1) - CTRL-Z (ASCII 26) to correct charcodes.

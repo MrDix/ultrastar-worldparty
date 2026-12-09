@@ -157,7 +157,8 @@ closed, unless it was paused before):
   marked and removes its mark.
 * **Tab** / **Shift+Tab** move the focus between the comment and the
   buttons, **Cursor left**/**right** between the buttons; **Enter**
-  activates the focused button. The buttons can also be clicked.
+  activates the focused button (the key help at the bottom shows what
+  Enter does). The buttons can also be clicked.
 * The key that opens or closes the dialog does nothing more until it is
   released: holding M does not type "m" into the comment, and holding
   Escape does not leave the song.
@@ -187,9 +188,12 @@ Everything is written next to the song file:
   `Artist - Title.feedback.json` for `Artist - Title.txt`). It is read
   when the song starts and rewritten whenever a mark is saved or removed;
   it is deleted when the last mark is removed (and no marks of older
-  charts are kept in it). If it cannot be deleted (e.g. it is read-only),
-  a newer file without marks is written to the user data folder instead
-  (see below), which outdates it.
+  charts are kept in it). If a copy cannot be deleted (e.g. it is
+  read-only), it is replaced by a marks file without marks, or a newer
+  file without marks is written to the other folder (see below), which
+  outdates it. The copy that holds the latest marks is only removed once
+  no other copy with marks is left, so a failure never brings back older
+  marks.
 * **Pitch log**: one file per run in the folder `feedback` next to the
   song file, written when the song ends (also when it is left with
   Escape, when a medley moves on to the next song, or when the game is
@@ -199,23 +203,36 @@ Everything is written next to the song file:
 
 Files are written to a temporary file next to the target first
 (`<name>.<process id>_<tick count>.tmp`) and then moved over the target,
-so no half written file is left behind. If the song folder is not
-writable (the temporary file cannot be created) or the marks file there
-cannot be replaced (e.g. it is read-only or locked), both go to the
-`feedback` folder in the game's user data folder (next to `screenshots`)
-instead: the pitch log with the same name, the marks as
-`Artist_-_Title_<8 hex digits>.feedback.json`, where the hex digits are
-the start of the MD5 digest of the song file path, so songs with the same
-name in different folders do not share a file. When a song starts, its
-marks are read from the song folder or the user data folder; if both have
-a marks file, the newer one is read (the user data folder one if both are
-equally old). Whenever the marks are written to the song folder, the file
-in the user data folder is removed, so an outdated copy never wins. A
-marks file that cannot be read is never overwritten: it is renamed to
+so no half written file is left behind. When the song folder cannot be
+used, the files go to the `feedback` folder in the game's user data
+folder (next to `screenshots`) instead. This is decided for each file on
+its own:
+
+* **Marks**: they go to the user data folder if the song folder is not
+  writable (the temporary file cannot be created) or the marks file there
+  cannot be replaced (e.g. it is read-only or locked). The file there is
+  named `Artist_-_Title_<8 hex digits>.feedback.json`, where the hex digits
+  are the start of the MD5 digest of the song file path, so songs with the
+  same name in different folders do not share a file.
+* **Pitch log**: it goes to the user data folder, with the same name, only
+  if the `feedback` folder next to the song file cannot be created or
+  written. So a locked marks file can send the marks to the user data
+  folder while the pitch log is still written next to the song.
+
+When a song starts, its marks are read from the song folder or the user
+data folder. Only a valid marks file counts (`"kind": "marks"`, the
+current `schema`, a `song` object and a `marks` array, which may be
+empty). If both folders have one, the one with the later `modified` time
+stamp is read (then the later file time, then the user data folder).
+Whenever the marks are written to the song folder, the file in the user
+data folder is removed, or given the same content if it cannot be
+removed, so an outdated copy never wins. A marks file that cannot be read
+or is not valid is never overwritten: it is renamed to
 `....feedback.json.broken1` (2, 3, ...) when the next mark is saved, and
 if that fails, the marks are written to the other folder. If a mark
 cannot be written anywhere, the game says so and the mark is not kept
-(the dialog's change is undone).
+(the dialog's change is undone; in duets the change of both lines is
+written together or not at all).
 
 Restarting a song with R drops its pitch log so far; saved marks stay.
 Jumping between lines with the cursor keys keeps the pitch log: lines
@@ -229,7 +246,7 @@ that are sung again add their beats again, with the same beat numbers.
   "kind": "marks",
   "game": "UltraStar WorldParty 24.09",
   "created": "2026-12-09T01:18:06",
-  "modified": "2026-12-09T01:24:50",
+  "modified": "2026-12-09T01:24:50.512",
   "song": {
     "artist": "Artist", "title": "Title",
     "file": "D:\\Songs\\Artist - Title\\Artist - Title.txt",
@@ -247,13 +264,19 @@ that are sung again add their beats again, with the same beat numbers.
   ],
   "previousCharts": [
     {"chartDigest": "cfbf7843f4eb8ef07934c1a0e66dfe09", "archived": "2026-12-09T01:24:42",
-     "marks": [ ... ]}
+     "marks": [
+       {"part": 1, "lineNumber": 5, "line": 4, "startBeat": 596, "endBeat": 668,
+        "text": "lyrics ~ of ~ the line ", "categories": ["other"],
+        "comment": "", "created": "2026-12-09T01:24:05",
+        "modified": "2026-12-09T01:24:05"}
+     ]}
   ]
 }
 ```
 
 * `created` / `modified`: local time (ISO 8601) of the file and, per
-  mark, of the mark.
+  mark, of the mark. The `modified` time of the file has milliseconds; it
+  decides which copy is read when there are two.
 * `song.chartDigest`: MD5 digest of the bytes of the song file when the
   marks were made. `song.md5` is the value the game uses for its scores
   (see the pitch log), `lineCounts` the number of lines of each part in
@@ -320,7 +343,10 @@ that are sung again add their beats again, with the same beat numbers.
   compares the tone within the octave (the detected tone is moved to the
   octave of the note), and tone 0 is a C either way. The offset 48 follows
   the convention of the tool that generates the charts (MIDI note = tone +
-  48); with it, a correctly sung note has `toneAbs + 36 = chartTone + 48`.
+  48); with it, a note sung at the pitch of the chart has `toneAbs + 36 =
+  chartTone + 48`. The game also scores a pitch one or more octaves off as
+  a hit (it only compares within the octave), so on beats with `hit` 1 the
+  two MIDI notes can also differ by 12, 24, ...
   Some editors play tone 0 as MIDI 60 (C4); for charts made that way the
   offset is 60. `hit`
   is 1 if the beat was scored as hit on any note. If notes overlap, the

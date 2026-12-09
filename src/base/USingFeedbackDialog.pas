@@ -214,20 +214,24 @@ end;
 { Shortens Text with "..." so it fits into Width with the current font. }
 function FitText(const Text: UTF8String; Width: real): UTF8String;
 var
-  Count: integer;
+  Lo, Hi, Mid: integer;
 begin
   Result := Text;
   if (glTextWidth(Result) <= Width) then
     Exit;
-  Count := LengthUTF8(Text);
-  while (Count > 0) do
+  // the longest start that fits with "...", by bisection: a few
+  // measurements per frame instead of one per character
+  Lo := 0;
+  Hi := LengthUTF8(Text) - 1;
+  while (Lo < Hi) do
   begin
-    Dec(Count);
-    Result := UTF8Copy(Text, 1, Count) + '...';
-    if (glTextWidth(Result) <= Width) then
-      Exit;
+    Mid := (Lo + Hi + 1) div 2;
+    if (glTextWidth(UTF8Copy(Text, 1, Mid) + '...') <= Width) then
+      Lo := Mid
+    else
+      Hi := Mid - 1;
   end;
-  Result := '...';
+  Result := UTF8Copy(Text, 1, Lo) + '...';
 end;
 
 procedure AppendLine(var Lines: TTextLines; const Line: UTF8String);
@@ -622,6 +626,7 @@ var
   TextX:      real;
   CaretX:     real;
   Count:      UTF8String;
+  EnterAction: UTF8String;
 
   procedure DrawButton(X, W: real; Focus: TFeedbackDialogFocus; HitCode: integer; const Caption: UTF8String);
   var
@@ -723,7 +728,14 @@ begin
 
   // key help
   SetFont(ftNormal, HELP_SIZE);
-  PrintAt(DIALOG_X + PADDING, HELP_Y, FitText(Language.Translate('SING_FEEDBACK_HELP_1'), DIALOG_W - 2 * PADDING), 0.65, 0.7, 0.8, 1);
+  // Enter does what the focused button does
+  case fFocus of
+    fdfCancel: EnterAction := Language.Translate('SING_FEEDBACK_ENTER_CANCEL');
+    fdfRemove: EnterAction := Language.Translate('SING_FEEDBACK_ENTER_REMOVE');
+    else       EnterAction := Language.Translate('SING_FEEDBACK_ENTER_SAVE');
+  end;
+  PrintAt(DIALOG_X + PADDING, HELP_Y, FitText(Format(Language.Translate('SING_FEEDBACK_HELP_1'), [EnterAction]),
+      DIALOG_W - 2 * PADDING), 0.65, 0.7, 0.8, 1);
   if (fWasMarked) then
     PrintAt(DIALOG_X + PADDING, HELP_Y + 20, FitText(Language.Translate('SING_FEEDBACK_HELP_2_MARKED'), DIALOG_W - 2 * PADDING), 0.65, 0.7, 0.8, 1)
   else

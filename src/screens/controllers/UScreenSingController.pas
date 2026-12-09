@@ -215,6 +215,8 @@ type
     procedure Finish; virtual;
     procedure WriteSingFeedback();
     procedure DrawFeedbackOverlay();
+    { A key was released (called by the main loop for every key up). }
+    procedure FeedbackKeyReleased(Scancode: TSDL_ScanCode);
     procedure Pause; // toggle pause
     procedure SeekLine(Forward: boolean); // jump to the previous or next line
     procedure UpdateMedleyStats(medley_end: boolean);
@@ -1519,9 +1521,11 @@ end;
 
 function TScreenSingController.Draw: boolean;
 begin
-  // a swallowed key that was released works again, also if it is pressed
-  // again before any other key event arrives
-  FeedbackKeySwallowed(0, 0);
+  // a swallowed key whose key up got lost (e.g. the window lost the focus)
+  // works again once it is up; all queued events are handled by now
+  if (FeedbackSwallowKey <> SDL_SCANCODE_UNKNOWN) and
+     (PByteArray(SDL_GetKeyboardState(nil))^[FeedbackSwallowKey] = 0) then
+    FeedbackSwallowKey := SDL_SCANCODE_UNKNOWN;
   Result := screenSingViewRef.Draw();
 end;
 
@@ -1536,8 +1540,12 @@ var
   len, num: integer;
 
 begin
-  // a comment that was not saved is dropped
+  // a comment that was not saved is dropped; a pause made by the dialog
+  // must not carry over to the next medley song (a pause by the player is
+  // kept as before)
   FeedbackDialog.Close();
+  if (FeedbackPaused) then
+    Paused := false;
   FeedbackPaused := false;
 
   // before the next medley song is loaded
@@ -1807,23 +1815,22 @@ begin
 end;
 
 function TScreenSingController.FeedbackKeySwallowed(PressedKey: cardinal; CharCode: UCS4Char): boolean;
-var
-  KeyState: PByteArray;
 begin
   Result := false;
   if (FeedbackSwallowKey = SDL_SCANCODE_UNKNOWN) then
     Exit;
-  KeyState := PByteArray(SDL_GetKeyboardState(nil));
-  if (KeyState = nil) or (KeyState^[FeedbackSwallowKey] = 0) then
-  begin
-    // released: the key works again
-    FeedbackSwallowKey := SDL_SCANCODE_UNKNOWN;
-    Exit;
-  end;
+  // the latch is cleared when the key goes up (FeedbackKeyReleased), so the
+  // auto repeats queued before that are still ignored
   if (CharCode <> 0) then
     Result := (FeedbackSwallowChar <> 0) and (UCS4UpperCase(CharCode) = FeedbackSwallowChar)
   else
     Result := (SDL_GetScancodeFromKey(PressedKey) = FeedbackSwallowKey);
+end;
+
+procedure TScreenSingController.FeedbackKeyReleased(Scancode: TSDL_ScanCode);
+begin
+  if (Scancode = FeedbackSwallowKey) then
+    FeedbackSwallowKey := SDL_SCANCODE_UNKNOWN;
 end;
 
 { Opens the comment dialog for the line currently sung (see FindMarkTargets)
@@ -1881,7 +1888,10 @@ begin
   if (DialogResult = fdrNone) then
     Exit;
 
+  // both lines of a duet are written as one, or not at all
   Ok := true;
+  if (DialogResult in [fdrSave, fdrRemove]) then
+    SingFeedback.BeginChanges();
   for CP := 0 to 1 do
   begin
     if (FeedbackTargets[CP] < 0) then
@@ -1896,6 +1906,13 @@ begin
         if SingFeedback.IsLineMarked(CP, FeedbackTargets[CP]) then
           Ok := SingFeedback.RemoveMark(CP, FeedbackTargets[CP], FeedbackBeat, FeedbackTime) and Ok;
     end;
+  end;
+  if (DialogResult in [fdrSave, fdrRemove]) then
+  begin
+    if (Ok) then
+      Ok := SingFeedback.CommitChanges()
+    else
+      SingFeedback.CancelChanges();
   end;
 
   FeedbackDialog.Close();
