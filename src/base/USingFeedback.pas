@@ -141,12 +141,10 @@ type
       procedure ClearComments();
       procedure ClearMarkData();
       procedure LoadMarks();
-      function ReadMarksFile(const FileName: IPath): boolean;
+      function ReadMarksFile(const FileName: IPath; out Revision: integer): boolean;
       function WriteMarksFile(): boolean;
       function WriteMarksFileLocked(): boolean;
       procedure AfterFailedWrite();
-      function RemoveMarksFiles(const SongFile, Fallback: IPath; SongBlocked, FallbackBlocked: boolean;
-          const Data: UTF8String; out Target: IPath): boolean;
       function MarksJson(): UTF8String;
       function SongMarksFile(): IPath;
       function FallbackMarksFile(): IPath;
@@ -651,6 +649,7 @@ var
   Index:      integer;
   Best:       integer;
   Attempt:    integer;
+  LoadedRevision: integer;
 
   procedure AddCandidate(const FileName: IPath);
   begin
@@ -714,9 +713,6 @@ begin
   for Index := 0 to Count - 1 do
     if (not Valid[Index]) then
       AddBroken(Index);
-  // the marks in memory are as new as the newest valid copy (it is read
-  // below, as the revision is compared first)
-  fKnownRevision := fRevision;
 
   for Attempt := 1 to Count do
   begin
@@ -726,9 +722,17 @@ begin
         Best := Index;
     if (Best < 0) then
       Exit;
-    if ReadMarksFile(Candidates[Best]) then
+    if ReadMarksFile(Candidates[Best], LoadedRevision) then
     begin
       fMarksFile := Candidates[Best];
+      // the revision of the marks in memory: of the contents just read, and
+      // at least that of the other copy seen in this pass
+      fKnownRevision := LoadedRevision;
+      for Index := 0 to Count - 1 do
+        if (Index <> Best) and Valid[Index] and (Revisions[Index] > fKnownRevision) then
+          fKnownRevision := Revisions[Index];
+      if (fKnownRevision > fRevision) then
+        fRevision := fKnownRevision;
       Log.LogStatus('Sing feedback marks read from ' + Candidates[Best].ToNative, 'TSingFeedback.LoadMarks');
       Exit;
     end;
@@ -753,7 +757,9 @@ begin
           Include(Result, Category);
 end;
 
-function TSingFeedback.ReadMarksFile(const FileName: IPath): boolean;
+{ Reads the marks of the file into memory; Revision is the "revision" of
+  the same file contents (0 if missing). }
+function TSingFeedback.ReadMarksFile(const FileName: IPath; out Revision: integer): boolean;
 var
   Data:       RawByteString;
   Root:       TJSONData;
@@ -803,6 +809,7 @@ var
 
 begin
   Result := false;
+  Revision := 0;
   OwnedMarks := nil;
   Root := nil;
   if not ReadWholeFile(FileName, Data) then
@@ -817,6 +824,7 @@ begin
     if not IsMarksRoot(Root) then
       Exit;
     RootObject := TJSONObject(Root);
+    Revision := IntOf(RootObject, 'revision', 0);
 
     FileDigest := '';
     if (RootObject.Find('song') <> nil) and (RootObject.Find('song').JSONType = jtObject) then
@@ -991,66 +999,6 @@ begin
         'TSingFeedback.WriteMarksFile');
 end;
 
-{ Removes the marks files after the last mark was removed. Data is a marks
-  file without marks. The copy the marks were read from or last written to
-  is kept until the other copy is gone or holds no marks either: a copy
-  that cannot be deleted is replaced by Data, and if the latest copy
-  cannot be deleted or replaced, Data written to the other place outdates
-  it (the newer "modified" time stamp is read). Target is the file that is
-  left, if any. }
-function TSingFeedback.RemoveMarksFiles(const SongFile, Fallback: IPath;
-    SongBlocked, FallbackBlocked: boolean; const Data: UTF8String; out Target: IPath): boolean;
-var
-  Latest, Other:               IPath;
-  LatestBlocked, OtherBlocked: boolean;
-
-  function WriteTo(const FileName: IPath): boolean;
-  begin
-    Result := false;
-    if FileName.Equals(Fallback) and not (FeedbackPath.IsDirectory or FeedbackPath.CreateDirectory(true)) then
-      Exit;
-    Result := WriteFileSafely(FileName, Data);
-    if (Result) then
-      Target := FileName;
-  end;
-
-begin
-  Result := true;
-  Target := PATH_NONE;
-  if fMarksFile.IsSet and Fallback.IsSet and fMarksFile.Equals(Fallback) then
-  begin
-    Latest := Fallback;
-    LatestBlocked := FallbackBlocked;
-    Other := SongFile;
-    OtherBlocked := SongBlocked;
-  end
-  else
-  begin
-    Latest := SongFile;
-    LatestBlocked := SongBlocked;
-    Other := Fallback;
-    OtherBlocked := FallbackBlocked;
-  end;
-
-  // an unreadable file that could not be moved aside is never read, so it
-  // is left alone; first the other copy, so the latest one is still there
-  // if this fails
-  if Other.IsSet and (not OtherBlocked) and Other.IsFile() and
-     (not Other.DeleteFile()) and (not WriteTo(Other)) then
-  begin
-    Result := false;
-    Exit;
-  end;
-
-  if Latest.IsSet and (not LatestBlocked) and Latest.IsFile() and
-     (not Latest.DeleteFile()) and (not WriteTo(Latest)) then
-  begin
-    // the other place gets a newer file without marks, unless it has one
-    if (Target.IsUnset) and not (Other.IsSet and (not OtherBlocked) and WriteTo(Other)) then
-      Result := false;
-  end;
-end;
-
 { The revision of a valid marks file, 0 if there is none or it is not
   valid. }
 function MarksFileRevision(const FileName: IPath): integer;
@@ -1091,7 +1039,9 @@ end;
 
 { Takes the lock that all game instances use before they read the
   revisions and write the marks of a song (in both folders): the file
-  LockFile, opened exclusively; on Windows it is deleted when it is closed.
+  LockFile, opened exclusively with read access; on Windows it is deleted
+  when it is closed if it can be (a lock file that cannot be deleted is
+  held without).
   Waits up to MARKS_LOCK_TIMEOUT while another writer holds it (mlrBusy if
   it is still held then); mlrUnavailable if the file cannot be created at
   all (e.g. the folder is not writable). }
@@ -1106,7 +1056,8 @@ begin
   Waited := 0;
   repeat
     {$IFDEF MSWINDOWS}
-    Lock := CreateFileW(PWideChar(LockFile.ToWide()), GENERIC_READ or GENERIC_WRITE, 0, nil,
+    // read access is enough: the share mode 0 keeps every other writer out
+    Lock := CreateFileW(PWideChar(LockFile.ToWide()), GENERIC_READ, 0, nil,
         OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL or FILE_FLAG_DELETE_ON_CLOSE, 0);
     if (Lock <> INVALID_HANDLE_VALUE) then
     begin
@@ -1114,6 +1065,19 @@ begin
       Exit;
     end;
     Error := GetLastError();
+    if (Error = ERROR_ACCESS_DENIED) then
+    begin
+      // a lock file that cannot be deleted (left read-only, or on read-only
+      // media) is held without deleting it, so it never blocks for good
+      Lock := CreateFileW(PWideChar(LockFile.ToWide()), GENERIC_READ, 0, nil,
+          OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+      if (Lock <> INVALID_HANDLE_VALUE) then
+      begin
+        Result := mlrLocked;
+        Exit;
+      end;
+      Error := GetLastError();
+    end;
     // the place counts as unusable only if that is proven: a missing
     // folder, write-protected media, or access denied in a folder where no
     // file can be created; anything else (e.g. a lock file another writer
@@ -1222,18 +1186,46 @@ end;
   starts from them. }
 procedure TSingFeedback.AfterFailedWrite();
 var
-  FileName: IPath;
+  FileName:     IPath;
+  Revision:     integer;
+  OldComments:  TFeedbackComments;
+  OldPrevious:  TJSONArray;
+  OldCreated:   UTF8String;
+  OldMarksFile: IPath;
 begin
   if fConflictFile.IsUnset then
     Exit;
   FileName := fConflictFile;
   fConflictFile := PATH_NONE;
-  ClearMarkData();
-  if ReadMarksFile(FileName) then
-    fMarksFile := FileName;
-  fKnownRevision := Max(MarksFileRevision(SongMarksFile()), MarksFileRevision(FallbackMarksFile()));
-  if (fKnownRevision > fRevision) then
-    fRevision := fKnownRevision;
+  // kept in case the newer file cannot be read after all
+  OldComments := Copy(fComments);
+  OldPrevious := TJSONArray(fPreviousCharts.Clone());
+  OldCreated := fMarksCreated;
+  OldMarksFile := fMarksFile;
+  try
+    ClearMarkData();
+    if ReadMarksFile(FileName, Revision) then
+    begin
+      // marks and revision from the same file contents
+      fMarksFile := FileName;
+      fKnownRevision := Revision;
+      if (fKnownRevision > fRevision) then
+        fRevision := fKnownRevision;
+    end
+    else
+    begin
+      // the marks and their revision stay as they were
+      ClearMarkData();
+      fComments := OldComments;
+      fPreviousCharts.Free;
+      fPreviousCharts := OldPrevious;
+      OldPrevious := nil;
+      fMarksCreated := OldCreated;
+      fMarksFile := OldMarksFile;
+    end;
+  finally
+    OldPrevious.Free;
+  end;
 end;
 
 function TSingFeedback.WriteMarksFileLocked(): boolean;
@@ -1283,37 +1275,19 @@ begin
     end;
   fBrokenFiles := Remaining;
 
+  // also without marks the file is written (not deleted): its revision
+  // tells other game instances that the marks were removed
   Target := PATH_NONE;
-  // the last mark removed and no marks of older charts: no file is left
-  // behind, unless a copy cannot be deleted
-  if (Length(fComments) = 0) and (fPreviousCharts.Count = 0) then
-  begin
-    Result := RemoveMarksFiles(SongFile, Fallback, SongBlocked, FallbackBlocked, Data, Target);
-    if (Result) then
-    begin
-      fMarksFile := Target;
-      Log.LogStatus('Sing feedback marks of ' + fSong.Path.Append(fSong.FileName).ToNative + ' removed',
-          'TSingFeedback.WriteMarksFile');
-    end
-    else
-      Log.LogWarn('Could not remove the sing feedback marks of ' + fSong.Path.Append(fSong.FileName).ToNative,
-          'TSingFeedback.WriteMarksFile');
-    Exit;
-  end;
-
   // the song folder first; writing the temporary file shows whether it is
   // writable, replacing the old file whether that one is
   if (not SongBlocked) and WriteFileSafely(SongFile, Data) then
   begin
     Result := true;
     Target := SongFile;
-    // the song folder holds the latest marks now, an older copy in the user
-    // data folder must not win when the marks are read next time: it is
-    // deleted, or else gets the same content
-    if (not FallbackBlocked) and Fallback.IsSet and Fallback.IsFile() and
-       (not Fallback.DeleteFile()) and (not WriteFileSafely(Fallback, Data)) then
-      Log.LogWarn('Outdated sing feedback marks in ' + Fallback.ToNative + ' could not be removed',
-          'TSingFeedback.WriteMarksFile');
+    // an older copy in the user data folder is not needed any more; if it
+    // cannot be deleted, its lower revision keeps it from being read
+    if (not FallbackBlocked) and Fallback.IsSet and Fallback.IsFile() then
+      Fallback.DeleteFile();
   end
   else
     Result := WriteFallback();

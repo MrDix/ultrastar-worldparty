@@ -187,13 +187,9 @@ Everything is written next to the song file:
 * **Marks**: one file per song, `<song file name>.feedback.json` (e.g.
   `Artist - Title.feedback.json` for `Artist - Title.txt`). It is read
   when the song starts and rewritten whenever a mark is saved or removed;
-  it is deleted when the last mark is removed (and no marks of older
-  charts are kept in it). If a copy cannot be deleted (e.g. it is
-  read-only), it is replaced by a marks file without marks, or a newer
-  file without marks is written to the other folder (see below), which
-  outdates it. The copy that holds the latest marks is only removed once
-  no other copy with marks is left, so a failure never brings back older
-  marks.
+  when the last mark is removed, the file stays with an empty `marks`
+  list (and its `previousCharts`) and a higher `revision`, so other game
+  instances can tell that the marks were removed.
 * **Pitch log**: one file per run in the folder `feedback` next to the
   song file, written when the song ends (also when it is left with
   Escape, when a medley moves on to the next song, or when the game is
@@ -227,8 +223,8 @@ read; with the same revision the later `modifiedUtc` time stamp when both
 have it, else the later `modified` time stamp (then the later file time,
 then the user data folder).
 Whenever the marks are written to the song folder, the file in the user
-data folder is removed, or given the same content if it cannot be
-removed, so an outdated copy never wins. A marks file that cannot be read
+data folder is removed; if it cannot be removed, its lower revision keeps
+it from being read. A marks file that cannot be read
 or is not valid is never overwritten: it is renamed to
 `....feedback.json.broken1` (2, 3, ...) when the next mark is saved, and
 if that fails, the marks are written to the other folder. If a mark
@@ -239,7 +235,9 @@ written together or not at all).
 All writers of the marks of a song (in both folders, also other game
 instances) take one lock first: the file `marks_<MD5 of the song file
 path>.lock` in the user data `feedback` folder, opened exclusively and,
-on Windows, deleted when it is closed. If that folder provably cannot
+on Windows, deleted when it is closed if it can be (a lock file that
+cannot be deleted, e.g. left read-only, is held without being deleted, so
+it never blocks saving). If that folder provably cannot
 hold the file (it is missing and cannot be created, the media is
 write-protected, or no file can be created in it, e.g. a portable game on
 read-only media), the lock is
@@ -298,8 +296,8 @@ that are sung again add their beats again, with the same beat numbers.
 
 * `revision`: counts up with every write: one more than the revision of
   the marks the game has in memory, so the copy written last is read even
-  if the clock was set back in between (e.g. a file without marks that
-  replaces the last mark outranks a copy that could not be deleted).
+  if the clock was set back in between (e.g. the file without marks that
+  is left after the last mark was removed outranks an older copy).
 * `created` / `modified`: local time (ISO 8601) of the file and, per
   mark, of the mark. The `modified` time of the file has milliseconds.
   `modifiedUtc` is the same moment in UTC (ISO 8601 with milliseconds and
