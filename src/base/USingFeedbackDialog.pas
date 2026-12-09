@@ -322,6 +322,20 @@ begin
   AppendLine(Lines, Line);
 end;
 
+{ The printable characters of Text, others are dropped. }
+function PrintableText(const Text: UTF8String): UTF8String;
+var
+  Chars: UCS4String;
+  Index: integer;
+begin
+  Result := '';
+  Chars := UTF8ToUCS4String(Text);
+  // the last element of a UCS4String is the terminating 0
+  for Index := 0 to High(Chars) - 1 do
+    if IsPrintableChar(Chars[Index]) then
+      Result := Result + UCS4ToUTF8String(Chars[Index]);
+end;
+
 { TSingFeedbackDialog }
 
 constructor TSingFeedbackDialog.Create();
@@ -482,16 +496,24 @@ begin
   if (not fVisible) then
     Exit;
 
-  Modifiers := SDL_GetModState();
+  // the modifiers of the key event itself: a Shift released before the
+  // event is handled still counts for Shift+Enter
+  Modifiers := KeyEventModifiers;
   // AltGr is Ctrl+Alt on Windows and types characters, it is no Ctrl shortcut
   Ctrl := ((Modifiers and KMOD_CTRL) <> 0) and ((Modifiers and KMOD_ALT) = 0);
   Shift := (Modifiers and KMOD_SHIFT) <> 0;
 
-  // typed text (digits included) always goes into the comment
+  // typed text (digits included) always goes into the comment, all of it
+  // when an input method commits several characters at once
   if (CharCode <> 0) then
   begin
-    if IsPrintableChar(CharCode) and not Ctrl then
-      AddText(UCS4ToUTF8String(CharCode));
+    if not Ctrl then
+    begin
+      if (KeyEventText <> '') then
+        AddText(PrintableText(KeyEventText))
+      else if IsPrintableChar(CharCode) then
+        AddText(UCS4ToUTF8String(CharCode));
+    end;
     Exit;
   end;
 

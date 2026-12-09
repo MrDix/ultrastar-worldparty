@@ -124,6 +124,13 @@ function GetArrayIndex(const SearchArray: array of integer; Value: integer): int
 function ParseResolutionString(const ResolutionString: string; out x, y: integer): boolean;
 function BuildResolutionString(x,y: integer): string;
 
+var
+  // the key event the main loop is dispatching: the modifier keys held when
+  // the key was pressed (not when the event is handled), and for text
+  // input the whole text, which can be more than one character (IME)
+  KeyEventModifiers: word = 0;
+  KeyEventText: UTF8String = '';
+
 implementation
 
 uses

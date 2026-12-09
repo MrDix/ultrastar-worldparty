@@ -511,6 +511,16 @@ begin
           if not Assigned(Display.NextScreen) then
           begin //drop input when changing screens
             KeyCharUnicode:=0;
+            if (Event.type_ = SDL_TEXTINPUT) then
+            begin
+              UCommon.KeyEventText := UTF8String(PAnsiChar(@Event.text.text[0]));
+              UCommon.KeyEventModifiers := SDL_GetModState();
+            end
+            else
+            begin
+              UCommon.KeyEventText := '';
+              UCommon.KeyEventModifiers := Event.key.keysym.mod_;
+            end;
             if (Event.type_ = SDL_TEXTINPUT) and (Event.text.text <> '') then
             try
               KeyCharUnicode:=UnicodeStringToUCS4String(UnicodeString(UTF8String(Event.text.text)))[0];

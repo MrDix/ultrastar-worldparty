@@ -120,6 +120,7 @@ type
       fComments:       TFeedbackComments;
       fPreviousCharts: TJSONArray; // marks of older versions of the chart, kept as read
       fMarksCreated:   UTF8String;
+      fRevision:       integer; // highest "revision" of the marks files, raised on every write
       fMarksFile:      IPath; // where the marks were loaded from or last written to
       fBrokenFiles:    IPathDynArray; // marks files that could not be read, moved aside on save
       fLineCounts:     array [0..1] of integer; // lines per track as loaded (medleys cut the lines)
@@ -501,6 +502,7 @@ end;
 procedure TSingFeedback.ClearComments();
 begin
   fBatchActive := false;
+  fRevision := 0;
   ClearMarkData();
   SetLength(fBrokenFiles, 0);
 end;
@@ -589,10 +591,11 @@ begin
   Result := true;
 end;
 
-{ True if the file is a valid marks file (see IsMarksRoot); Modified and
-  ModifiedUtc are its "modified" and "modifiedUtc" time stamps ('' if
-  missing). }
-function PeekMarksFile(const FileName: IPath; out Modified, ModifiedUtc: UTF8String): boolean;
+{ True if the file is a valid marks file (see IsMarksRoot); Modified,
+  ModifiedUtc and Revision are its "modified", "modifiedUtc" and
+  "revision" ('' or 0 if missing). }
+function PeekMarksFile(const FileName: IPath; out Modified, ModifiedUtc: UTF8String;
+    out Revision: integer): boolean;
 var
   Data: RawByteString;
   Root: TJSONData;
@@ -601,6 +604,7 @@ begin
   Result := false;
   Modified := '';
   ModifiedUtc := '';
+  Revision := 0;
   if not ReadWholeFile(FileName, Data) then
     Exit;
   try
@@ -615,6 +619,9 @@ begin
         Item := TJSONObject(Root).Find('modifiedUtc');
         if (Item <> nil) and (Item.JSONType = jtString) then
           ModifiedUtc := Item.AsString;
+        Item := TJSONObject(Root).Find('revision');
+        if (Item <> nil) and (Item.JSONType = jtNumber) then
+          Revision := Item.AsInteger;
       end;
     finally
       Root.Free;
@@ -631,6 +638,7 @@ var
   Valid:      array [0..1] of boolean;
   Modified:   array [0..1] of UTF8String;
   ModifiedUtc: array [0..1] of UTF8String;
+  Revisions:  array [0..1] of integer;
   Ages:       array [0..1] of TDateTime;
   Count:      integer;
   Index:      integer;
@@ -642,7 +650,10 @@ var
     if FileName.IsUnset or not FileName.IsFile() then
       Exit;
     Candidates[Count] := FileName;
-    Valid[Count] := PeekMarksFile(FileName, Modified[Count], ModifiedUtc[Count]);
+    Valid[Count] := PeekMarksFile(FileName, Modified[Count], ModifiedUtc[Count], Revisions[Count]);
+    // a write must outrank every copy, also one that is not read
+    if Valid[Count] and (Revisions[Count] > fRevision) then
+      fRevision := Revisions[Count];
     if not FileName.GetFileAge(Ages[Count]) then
       Ages[Count] := 0;
     Inc(Count);
@@ -656,13 +667,15 @@ var
     Log.LogWarn('Could not read the sing feedback marks in ' + Candidates[Index].ToNative, 'TSingFeedback.LoadMarks');
   end;
 
-  { True if candidate A holds newer marks than B: the later "modifiedUtc"
-    time stamp if both have one, else the later "modified" time stamp
+  { True if candidate A holds newer marks than B: the higher "revision",
+    else the later "modifiedUtc" time stamp if both have one, else the later "modified" time stamp
     (local time), else the later file time, else the user data folder (it
     is only written when the song folder could not be). }
   function Newer(A, B: integer): boolean;
   begin
-    if (ModifiedUtc[A] <> '') and (ModifiedUtc[B] <> '') and (ModifiedUtc[A] <> ModifiedUtc[B]) then
+    if (Revisions[A] <> Revisions[B]) then
+      Result := (Revisions[A] > Revisions[B])
+    else if (ModifiedUtc[A] <> '') and (ModifiedUtc[B] <> '') and (ModifiedUtc[A] <> ModifiedUtc[B]) then
       Result := (ModifiedUtc[A] > ModifiedUtc[B])
     else if (Modified[A] <> Modified[B]) then
       Result := (Modified[A] > Modified[B])
@@ -685,6 +698,7 @@ begin
     Valid[Index] := false;
     Modified[Index] := '';
     ModifiedUtc[Index] := '';
+    Revisions[Index] := 0;
     Ages[Index] := 0;
   end;
   AddCandidate(SongMarksFile());
@@ -878,6 +892,10 @@ begin
   Result := '{' + LineEnding;
   Result := Result + '  "schema": ' + IntToStr(FEEDBACK_SCHEMA) + ',' + LineEnding;
   Result := Result + '  "kind": "marks",' + LineEnding;
+  // counts up with every write and decides between two copies first, so a
+  // newer file wins even if the clock went back
+  Inc(fRevision);
+  Result := Result + '  "revision": ' + IntToStr(fRevision) + ',' + LineEnding;
   Result := Result + '  "game": ' + JsonString(USWPVersionStr()) + ',' + LineEnding;
   if (fMarksCreated = '') then
     fMarksCreated := IsoTime(Now());

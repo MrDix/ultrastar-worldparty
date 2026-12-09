@@ -222,10 +222,10 @@ its own:
 When a song starts, its marks are read from the song folder or the user
 data folder. Only a valid marks file counts (`"kind": "marks"`, the
 current `schema`, a `song` object and a `marks` array, which may be
-empty). If both folders have one, the one with the later `modifiedUtc`
-time stamp is read when both have it, else the one with the later
-`modified` time stamp (then the later file time, then the user data
-folder).
+empty). If both folders have one, the one with the higher `revision` is
+read; with the same revision the later `modifiedUtc` time stamp when both
+have it, else the later `modified` time stamp (then the later file time,
+then the user data folder).
 Whenever the marks are written to the song folder, the file in the user
 data folder is removed, or given the same content if it cannot be
 removed, so an outdated copy never wins. A marks file that cannot be read
@@ -246,6 +246,7 @@ that are sung again add their beats again, with the same beat numbers.
 {
   "schema": 2,
   "kind": "marks",
+  "revision": 7,
   "game": "UltraStar WorldParty 24.09",
   "created": "2026-12-09T01:18:06",
   "modified": "2026-12-09T01:24:50.512",
@@ -277,6 +278,10 @@ that are sung again add their beats again, with the same beat numbers.
 }
 ```
 
+* `revision`: counts up with every write; a write uses one more than the
+  highest revision of both copies, so the copy written last is read even
+  if the clock was set back in between (e.g. a file without marks that
+  replaces the last mark outranks a copy that could not be deleted).
 * `created` / `modified`: local time (ISO 8601) of the file and, per
   mark, of the mark. The `modified` time of the file has milliseconds.
   `modifiedUtc` is the same moment in UTC (ISO 8601 with milliseconds and
