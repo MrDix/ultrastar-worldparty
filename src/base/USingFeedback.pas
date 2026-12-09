@@ -69,6 +69,8 @@ type
     Modified:   UTF8String;
   end;
 
+  TFeedbackComments = array of TFeedbackComment;
+
   TFeedbackMarkAction = (fmaSaved, fmaRemoved);
 
   { A mark saved or removed during the current run (pitch log file). }
@@ -115,11 +117,12 @@ type
       fChartDigest: UTF8String; // md5 of the bytes of the song file
 
       // marks file of the song
-      fComments:       array of TFeedbackComment;
+      fComments:       TFeedbackComments;
       fPreviousCharts: TJSONArray; // marks of older versions of the chart, kept as read
       fMarksCreated:   UTF8String;
       fMarksFile:      IPath; // where the marks were loaded from or last written to
-      fBrokenFile:     IPath; // marks file that could not be read, moved aside on save
+      fBrokenFiles:    IPathDynArray; // marks files that could not be read, moved aside on save
+      fLineCounts:     array [0..1] of integer; // lines per track as loaded (medleys cut the lines)
 
       // pitch log of the current run
       fMarks:       array of TFeedbackMark;
@@ -129,6 +132,7 @@ type
       fSeekCount:   integer; // jumps to another line (line seek)
 
       procedure ClearComments();
+      procedure ClearMarkData();
       procedure LoadMarks();
       function ReadMarksFile(const FileName: IPath): boolean;
       function WriteMarksFile(): boolean;
@@ -145,8 +149,10 @@ type
 
       { Starts recording a new song, reads the settings and loads the marks
         of the song. PartsSwapped: the duet parts were swapped when the song
-        was loaded. }
-      procedure StartSong(Song: TSong; FromVocals, PartsSwapped: boolean);
+        was loaded. LineCounts: the number of lines of each track as read
+        from the song file, before a medley cuts them. }
+      procedure StartSong(Song: TSong; FromVocals, PartsSwapped: boolean;
+          const LineCounts: array of integer);
       { Drops the pitch log of the current run (song restarted). Saved marks
         stay. }
       procedure Clear();
@@ -155,6 +161,9 @@ type
 
       { Chart part (1 or 2) sung on the track. }
       function PartOfTrack(Track: integer): integer;
+      { Number of lines of the track in the song file (a medley sings only
+        part of them). }
+      function LineCount(Track: integer): integer;
       { True if the line of the track is marked. }
       function IsLineMarked(Track, LineIndex: integer): boolean;
       { Categories and comment of a marked line; false if it is not marked. }
@@ -392,7 +401,9 @@ var
   Stream:   TBinaryFileStream;
 begin
   Result := false;
-  TempName := Target.GetPath().Append(Target.GetName().ToUTF8() + '.tmp');
+  // a name of its own, so two writers never share the temporary file
+  TempName := Target.GetPath().Append(Target.GetName().ToUTF8() + '.' + IntToStr(GetProcessID()) +
+      '_' + IntToStr(GetTickCount64()) + '.tmp');
   try
     Stream := TBinaryFileStream.Create(TempName, fmCreate);
     try
@@ -417,7 +428,7 @@ begin
   inherited Create;
   fPreviousCharts := TJSONArray.Create();
   fMarksFile := PATH_NONE;
-  fBrokenFile := PATH_NONE;
+  SetLength(fBrokenFiles, 0);
 end;
 
 destructor TSingFeedback.Destroy();
@@ -426,9 +437,11 @@ begin
   inherited;
 end;
 
-procedure TSingFeedback.StartSong(Song: TSong; FromVocals, PartsSwapped: boolean);
+procedure TSingFeedback.StartSong(Song: TSong; FromVocals, PartsSwapped: boolean;
+    const LineCounts: array of integer);
 var
-  Data: RawByteString;
+  Data:  RawByteString;
+  Track: integer;
 begin
   Clear();
   ClearComments();
@@ -437,6 +450,11 @@ begin
   fFromVocals := FromVocals;
   fPartsSwapped := PartsSwapped;
   fSong := Song;
+  for Track := 0 to High(fLineCounts) do
+    if (Track <= High(LineCounts)) then
+      fLineCounts[Track] := LineCounts[Track]
+    else
+      fLineCounts[Track] := 0;
   fChartDigest := '';
   Data := '';
   // the digest tells the chart versions apart, see ReadMarksFile
@@ -469,17 +487,32 @@ end;
 
 procedure TSingFeedback.ClearComments();
 begin
+  ClearMarkData();
+  SetLength(fBrokenFiles, 0);
+end;
+
+procedure TSingFeedback.ClearMarkData();
+begin
   SetLength(fComments, 0);
   fPreviousCharts.Clear();
   fMarksCreated := '';
   fMarksFile := PATH_NONE;
-  fBrokenFile := PATH_NONE;
 end;
 
 procedure TSingFeedback.NoteSeek();
 begin
   if (fRecording) then
     Inc(fSeekCount);
+end;
+
+function TSingFeedback.LineCount(Track: integer): integer;
+begin
+  Result := 0;
+  if (Track >= 0) and (Track <= High(fLineCounts)) then
+    Result := fLineCounts[Track];
+  // not given: the lines as they are now
+  if (Result <= 0) and (fSong <> nil) and (Track >= 0) and (Track <= High(fSong.Lines)) then
+    Result := Length(fSong.Lines[Track].Line);
 end;
 
 function TSingFeedback.PartOfTrack(Track: integer): integer;
@@ -518,28 +551,61 @@ end;
 
 procedure TSingFeedback.LoadMarks();
 var
-  FileName: IPath;
+  Candidates: array [0..1] of IPath;
+  Ages:       array [0..1] of TDateTime;
+  Count:      integer;
+  Index:      integer;
+  FileName:   IPath;
 begin
   if (fSong = nil) then
     Exit;
-  // the song folder first, then the user data folder
-  FileName := SongMarksFile();
-  if (not FileName.IsFile()) then
-    FileName := FallbackMarksFile();
-  if (FileName.IsUnset) or (not FileName.IsFile()) then
-    Exit;
 
-  if ReadMarksFile(FileName) then
+  Candidates[0] := PATH_NONE;
+  Candidates[1] := PATH_NONE;
+  Ages[0] := 0;
+  Ages[1] := 0;
+  // the marks are in the song folder or, if it was not writable, in the
+  // user data folder; if both exist (the song folder file could not be
+  // replaced), the newer one holds the latest marks
+  Count := 0;
+  FileName := SongMarksFile();
+  if FileName.IsFile() then
   begin
-    fMarksFile := FileName;
-    Log.LogStatus('Sing feedback marks read from ' + FileName.ToNative, 'TSingFeedback.LoadMarks');
-  end
-  else
+    Candidates[Count] := FileName;
+    if not FileName.GetFileAge(Ages[Count]) then
+      Ages[Count] := 0;
+    Inc(Count);
+  end;
+  FileName := FallbackMarksFile();
+  if FileName.IsSet and FileName.IsFile() then
   begin
+    Candidates[Count] := FileName;
+    if not FileName.GetFileAge(Ages[Count]) then
+      Ages[Count] := 0;
+    Inc(Count);
+  end;
+  // the user data folder first if it is not older, it is only written when
+  // the song folder could not be
+  if (Count = 2) and (Ages[1] >= Ages[0]) then
+  begin
+    FileName := Candidates[0];
+    Candidates[0] := Candidates[1];
+    Candidates[1] := FileName;
+  end;
+
+  for Index := 0 to Count - 1 do
+  begin
+    if ReadMarksFile(Candidates[Index]) then
+    begin
+      fMarksFile := Candidates[Index];
+      Log.LogStatus('Sing feedback marks read from ' + Candidates[Index].ToNative, 'TSingFeedback.LoadMarks');
+      Exit;
+    end;
     // do not overwrite what could not be read, it is moved aside on save
-    ClearComments();
-    fBrokenFile := FileName;
-    Log.LogWarn('Could not read the sing feedback marks in ' + FileName.ToNative, 'TSingFeedback.LoadMarks');
+    ClearMarkData();
+    SetLength(fBrokenFiles, Length(fBrokenFiles) + 1);
+    fBrokenFiles[High(fBrokenFiles)] := Candidates[Index];
+    Log.LogWarn('Could not read the sing feedback marks in ' + Candidates[Index].ToNative, 'TSingFeedback.LoadMarks');
   end;
 end;
 
@@ -724,7 +790,7 @@ begin
   Counts[2] := 0;
   for Track := 0 to High(fSong.Lines) do
     if (Track <= 1) and ((Track = 0) or fSong.isDuet) then
-      Counts[PartOfTrack(Track)] := Length(fSong.Lines[Track].Line);
+      Counts[PartOfTrack(Track)] := LineCount(Track);
   if (fSong.isDuet) then
     Result := Result + '    "lineCounts": [' + IntToStr(Counts[1]) + ', ' + IntToStr(Counts[2]) + ']' + LineEnding
   else
@@ -763,45 +829,92 @@ begin
   Result := Result + '}' + LineEnding;
 end;
 
+{ Renames an unreadable marks file to <name>.brokenN. True if it was moved
+  or is gone. }
+function MoveAside(const FileName: IPath): boolean;
+var
+  Aside:  IPath;
+  Suffix: integer;
+begin
+  Result := true;
+  if not FileName.Exists() then
+    Exit;
+  Suffix := 1;
+  repeat
+    Aside := FileName.GetPath().Append(FileName.GetName().ToUTF8() + '.broken' + IntToStr(Suffix));
+    Inc(Suffix);
+  until not Aside.Exists();
+  Result := FileName.Rename(Aside);
+  if (Result) then
+    Log.LogWarn('Unreadable sing feedback marks moved to ' + Aside.ToNative, 'TSingFeedback.WriteMarksFile')
+  else
+    Log.LogWarn('Unreadable sing feedback marks in ' + FileName.ToNative + ' could not be moved aside',
+        'TSingFeedback.WriteMarksFile');
+end;
+
 function TSingFeedback.WriteMarksFile(): boolean;
 var
-  Data:     UTF8String;
-  Target:   IPath;
-  Fallback: IPath;
-  Aside:    IPath;
-  Suffix:   integer;
+  Data:            UTF8String;
+  SongFile:        IPath;
+  Fallback:        IPath;
+  Target:          IPath;
+  SongBlocked:     boolean; // an unreadable file there could not be moved aside
+  FallbackBlocked: boolean;
+  Remaining:       IPathDynArray;
+  Index:           integer;
+
+  function WriteFallback(): boolean;
+  begin
+    Result := false;
+    if FallbackBlocked or Fallback.IsUnset then
+      Exit;
+    if (FeedbackPath.IsDirectory or FeedbackPath.CreateDirectory(true)) then
+      Result := WriteFileSafely(Fallback, Data);
+    if (Result) then
+      Target := Fallback;
+  end;
+
 begin
   Result := false;
   if (fSong = nil) then
     Exit;
   Data := MarksJson();
-
-  // a marks file that could not be read is kept under another name
-  if (fBrokenFile.IsSet) then
-  begin
-    Suffix := 1;
-    repeat
-      Aside := fBrokenFile.GetPath().Append(fBrokenFile.GetName().ToUTF8() + '.broken' + IntToStr(Suffix));
-      Inc(Suffix);
-    until not Aside.Exists();
-    if fBrokenFile.Rename(Aside) then
-      Log.LogWarn('Unreadable sing feedback marks moved to ' + Aside.ToNative, 'TSingFeedback.WriteMarksFile');
-    fBrokenFile := PATH_NONE;
-  end;
-
+  SongFile := SongMarksFile();
   Fallback := FallbackMarksFile();
+
+  // unreadable marks files are kept under another name; one that cannot be
+  // moved aside is never written over
+  SongBlocked := false;
+  FallbackBlocked := false;
+  SetLength(Remaining, 0);
+  for Index := 0 to High(fBrokenFiles) do
+    if not MoveAside(fBrokenFiles[Index]) then
+    begin
+      SetLength(Remaining, Length(Remaining) + 1);
+      Remaining[High(Remaining)] := fBrokenFiles[Index];
+      if fBrokenFiles[Index].Equals(SongFile) then
+        SongBlocked := true
+      else if Fallback.IsSet and fBrokenFiles[Index].Equals(Fallback) then
+        FallbackBlocked := true;
+    end;
+  fBrokenFiles := Remaining;
+
+  Target := PATH_NONE;
   // the last mark removed and no marks of older charts: no file is left behind
   if (Length(fComments) = 0) and (fPreviousCharts.Count = 0) then
   begin
     Result := true;
-    Target := SongMarksFile();
-    if Target.IsFile() and not Target.DeleteFile() then
+    if (not SongBlocked) and SongFile.IsFile() and not SongFile.DeleteFile() then
       Result := false;
-    if (Fallback.IsSet) and Fallback.IsFile() and not Fallback.DeleteFile() then
+    if (not FallbackBlocked) and Fallback.IsSet and Fallback.IsFile() and not Fallback.DeleteFile() then
       Result := false;
+    // a file that cannot be deleted (e.g. read-only) is outdated by a newer
+    // file without marks in the user data folder, which is read first
+    if (not Result) and SongFile.IsFile() then
+      Result := WriteFallback();
     if (Result) then
     begin
-      fMarksFile := PATH_NONE;
+      fMarksFile := Target;
       Log.LogStatus('Sing feedback marks of ' + fSong.Path.Append(fSong.FileName).ToNative + ' removed',
           'TSingFeedback.WriteMarksFile');
     end
@@ -811,21 +924,19 @@ begin
     Exit;
   end;
 
-  // the song folder first; writing the temporary file shows whether it is writable
-  Target := SongMarksFile();
-  if WriteFileSafely(Target, Data) then
+  // the song folder first; writing the temporary file shows whether it is
+  // writable, replacing the old file whether that one is
+  if (not SongBlocked) and WriteFileSafely(SongFile, Data) then
   begin
     Result := true;
-    // marks read from the user data folder now live in the song folder
-    if (Fallback.IsSet) and (fMarksFile.IsSet) and fMarksFile.Equals(Fallback) and Fallback.IsFile() then
+    Target := SongFile;
+    // the song folder holds the latest marks now, an older copy in the user
+    // data folder must not win when the marks are read next time
+    if (not FallbackBlocked) and Fallback.IsSet and Fallback.IsFile() then
       Fallback.DeleteFile();
   end
-  else if (Fallback.IsSet) then
-  begin
-    Target := Fallback;
-    if (FeedbackPath.IsDirectory or FeedbackPath.CreateDirectory(true)) then
-      Result := WriteFileSafely(Target, Data);
-  end;
+  else
+    Result := WriteFallback();
 
   if (Result) then
   begin
@@ -896,13 +1007,18 @@ end;
 function TSingFeedback.SaveMark(Track, LineIndex, Beat: integer; Time: real; const Line: TLine;
     Categories: TFeedbackCategories; const Comment: UTF8String): boolean;
 var
-  Index: integer;
-  Part:  integer;
-  Stamp: UTF8String;
+  Index:        integer;
+  Part:         integer;
+  Stamp:        UTF8String;
+  OldComments:  TFeedbackComments;
+  OldMarkCount: integer;
 begin
   Result := false;
   if (not MarkLinesEnabled) or (Line.HighNote < 0) then
     Exit;
+  // kept to undo the change if it cannot be written
+  OldComments := Copy(fComments);
+  OldMarkCount := Length(fMarks);
 
   Part := PartOfTrack(Track);
   Stamp := IsoTime(Now());
@@ -924,12 +1040,20 @@ begin
 
   AddRunMark(fmaSaved, Track, LineIndex, Beat, Time, fComments[Index]);
   Result := WriteMarksFile();
+  // what is not in the file is not shown either
+  if (not Result) then
+  begin
+    fComments := OldComments;
+    SetLength(fMarks, OldMarkCount);
+  end;
 end;
 
 function TSingFeedback.RemoveMark(Track, LineIndex, Beat: integer; Time: real): boolean;
 var
-  Index: integer;
-  Last:  integer;
+  Index:        integer;
+  Last:         integer;
+  OldComments:  TFeedbackComments;
+  OldMarkCount: integer;
 begin
   Result := false;
   if (not MarkLinesEnabled) then
@@ -937,6 +1061,8 @@ begin
   Index := FindComment(PartOfTrack(Track), LineIndex);
   if (Index < 0) then
     Exit;
+  OldComments := Copy(fComments);
+  OldMarkCount := Length(fMarks);
 
   AddRunMark(fmaRemoved, Track, LineIndex, Beat, Time, fComments[Index]);
   Last := High(fComments);
@@ -947,6 +1073,11 @@ begin
   end;
   SetLength(fComments, Last);
   Result := WriteMarksFile();
+  if (not Result) then
+  begin
+    fComments := OldComments;
+    SetLength(fMarks, OldMarkCount);
+  end;
 end;
 
 procedure TSingFeedback.LogBeat(Beat, Player, Track: integer; ToneValid: boolean;

@@ -158,6 +158,9 @@ closed, unless it was paused before):
 * **Tab** / **Shift+Tab** move the focus between the comment and the
   buttons, **Cursor left**/**right** between the buttons; **Enter**
   activates the focused button. The buttons can also be clicked.
+* The key that opens or closes the dialog does nothing more until it is
+  released: holding M does not type "m" into the comment, and holding
+  Escape does not leave the song.
 
 A line that is already marked opens with its categories and comment, so
 they can be changed or extended.
@@ -173,7 +176,8 @@ In developer mode (see above) the sing screen shows the number of the
 current line in the top right corner, e.g. "Line 23 / 95" (in duets one
 row per part, e.g. "P2  Line 10 / 48"), with "[marked]" and in orange if
 the line has a mark. The number is 1-based and is the `lineNumber` of the
-files below.
+files below. The total is the number of lines in the song file, also in a
+medley, which sings only some of them.
 
 ### Files
 
@@ -183,7 +187,9 @@ Everything is written next to the song file:
   `Artist - Title.feedback.json` for `Artist - Title.txt`). It is read
   when the song starts and rewritten whenever a mark is saved or removed;
   it is deleted when the last mark is removed (and no marks of older
-  charts are kept in it).
+  charts are kept in it). If it cannot be deleted (e.g. it is read-only),
+  a newer file without marks is written to the user data folder instead
+  (see below), which outdates it.
 * **Pitch log**: one file per run in the folder `feedback` next to the
   song file, written when the song ends (also when it is left with
   Escape, when a medley moves on to the next song, or when the game is
@@ -191,19 +197,25 @@ Everything is written next to the song file:
   artist and title, e.g. `20261204_201500_Artist_-_Title.json`. Nothing
   is written if nobody sang and no line was marked.
 
-Files are written to a temporary `.tmp` file first and then moved over
-the target, so no half written file is left behind. If the song folder is
-not writable (the temporary file cannot be created), both go to the
+Files are written to a temporary file next to the target first
+(`<name>.<process id>_<tick count>.tmp`) and then moved over the target,
+so no half written file is left behind. If the song folder is not
+writable (the temporary file cannot be created) or the marks file there
+cannot be replaced (e.g. it is read-only or locked), both go to the
 `feedback` folder in the game's user data folder (next to `screenshots`)
 instead: the pitch log with the same name, the marks as
 `Artist_-_Title_<8 hex digits>.feedback.json`, where the hex digits are
 the start of the MD5 digest of the song file path, so songs with the same
 name in different folders do not share a file. When a song starts, its
-marks are read from the song folder, or else from the user data folder;
-once they can be written to the song folder again, the file in the user
-data folder is removed. A marks file that cannot be read is not
-overwritten but renamed to `....feedback.json.broken1` (2, 3, ...) when
-the next mark is saved.
+marks are read from the song folder or the user data folder; if both have
+a marks file, the newer one is read (the user data folder one if both are
+equally old). Whenever the marks are written to the song folder, the file
+in the user data folder is removed, so an outdated copy never wins. A
+marks file that cannot be read is never overwritten: it is renamed to
+`....feedback.json.broken1` (2, 3, ...) when the next mark is saved, and
+if that fails, the marks are written to the other folder. If a mark
+cannot be written anywhere, the game says so and the mark is not kept
+(the dialog's change is undone).
 
 Restarting a song with R drops its pitch log so far; saved marks stay.
 Jumping between lines with the cursor keys keeps the pitch log: lines
@@ -244,7 +256,8 @@ that are sung again add their beats again, with the same beat numbers.
   mark, of the mark.
 * `song.chartDigest`: MD5 digest of the bytes of the song file when the
   marks were made. `song.md5` is the value the game uses for its scores
-  (see the pitch log), `lineCounts` the number of lines of each part.
+  (see the pitch log), `lineCounts` the number of lines of each part in
+  the song file (also when the song was sung in a medley).
 * `marks`: per marked line the chart `part` (1 for `P1` or a song that is
   no duet, 2 for `P2`; marks belong to the part, not to the track, so they
   stay right when the duet parts are swapped in the song menu),

@@ -236,6 +236,34 @@ begin
   Lines[High(Lines)] := Line;
 end;
 
+{ The number of characters at the start of Word that fit into Width with
+  the current font, at least 1 so a glyph wider than the box cannot stall
+  the wrapping. Guess (e.g. the length of the previous line) bounds the
+  search, which grows from there and then bisects, so long words without
+  spaces cost a few measurements per line instead of one per character. }
+function FittingPrefix(const Word: UTF8String; Width: real; Guess: integer): integer;
+var
+  Len, Lo, Hi, Mid: integer;
+begin
+  Len := LengthUTF8(Word);
+  Lo := 1;
+  Hi := Min(Len, Max(Guess, 8));
+  while (Hi < Len) and (glTextWidth(UTF8Copy(Word, 1, Hi)) <= Width) do
+  begin
+    Lo := Hi;
+    Hi := Min(Len, Hi * 2);
+  end;
+  while (Lo < Hi) do
+  begin
+    Mid := (Lo + Hi + 1) div 2;
+    if (glTextWidth(UTF8Copy(Word, 1, Mid)) <= Width) then
+      Lo := Mid
+    else
+      Hi := Mid - 1;
+  end;
+  Result := Max(1, Lo);
+end;
+
 { Breaks a paragraph into lines that fit into Width with the current font:
   at spaces, and anywhere within words that are too long. }
 procedure WrapParagraph(const Paragraph: UTF8String; Width: real; var Lines: TTextLines);
@@ -273,14 +301,14 @@ begin
       if (Line <> '') then
         AppendLine(Lines, Line);
       // a word wider than the box is broken anywhere
-      while (Word <> '') and (glTextWidth(Word) > Width) do
-      begin
-        Keep := LengthUTF8(Word) - 1;
-        while (Keep > 1) and (glTextWidth(UTF8Copy(Word, 1, Keep)) > Width) do
-          Dec(Keep);
+      Keep := 0;
+      repeat
+        Keep := FittingPrefix(Word, Width, Keep);
+        if (Keep >= LengthUTF8(Word)) then
+          Break;
         AppendLine(Lines, UTF8Copy(Word, 1, Keep));
         Word := UTF8Copy(Word, Keep + 1);
-      end;
+      until false;
       Line := Word;
     end;
     // a trailing space stays visible, so the cursor moves when it is typed

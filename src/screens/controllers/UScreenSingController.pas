@@ -97,6 +97,8 @@ type
     procedure OpenFeedbackDialog();
     procedure CloseFeedbackDialog(DialogResult: TFeedbackDialogResult);
     function FeedbackLineLabel(CP, LineIndex: integer; WithPart: boolean): UTF8String;
+    procedure SwallowFeedbackKey(PressedKey: cardinal; CharCode: UCS4Char);
+    function FeedbackKeySwallowed(PressedKey: cardinal; CharCode: UCS4Char): boolean;
   public
     eSongLoaded: THookableEvent; //< event is called after lyrics of a song are loaded on OnShow
     Paused:     boolean; //pause Mod
@@ -148,6 +150,11 @@ type
     FeedbackBeat: integer;   // beat and time when the dialog was opened
     FeedbackTime: real;
     FeedbackPaused: boolean; // the dialog paused the song and resumes it
+    // the key that opened or closed the dialog is ignored until it is
+    // released, so its auto repeat neither types into the comment nor
+    // reaches the sing screen (e.g. Escape would leave the song)
+    FeedbackSwallowKey:  TSDL_ScanCode;
+    FeedbackSwallowChar: UCS4Char;
 
     // some settings to be set by plugins
     Settings: record
@@ -258,13 +265,22 @@ function TScreenSingController.ParseInput(PressedKey: Cardinal; CharCode: UCS4Ch
 var
   i1: integer;
   Color:      TRGB;
+  DialogResult: TFeedbackDialogResult;
 begin
   Result := true;
+  if PressedDown and FeedbackKeySwallowed(PressedKey, CharCode) then
+    Exit;
+
   // the comment dialog of the sing feedback takes all keys while it is open
   if (FeedbackDialog.Visible) then
   begin
     if (PressedDown) then
-      CloseFeedbackDialog(FeedbackDialog.ParseInput(PressedKey, CharCode));
+    begin
+      DialogResult := FeedbackDialog.ParseInput(PressedKey, CharCode);
+      if (DialogResult <> fdrNone) then
+        SwallowFeedbackKey(PressedKey, CharCode);
+      CloseFeedbackDialog(DialogResult);
+    end;
     Exit;
   end;
 
@@ -417,6 +433,8 @@ begin
         if (SingFeedback.MarkLinesEnabled) then
         begin
           OpenFeedbackDialog();
+          if (FeedbackDialog.Visible) then
+            SwallowFeedbackKey(SDLK_M, CharCode);
           Exit;
         end;
       end;
@@ -710,6 +728,7 @@ begin
   SongSeeked := false;
   FeedbackDialog.Close();
   FeedbackPaused := false;
+  FeedbackSwallowKey := SDL_SCANCODE_UNKNOWN;
   ScoredFromVocals := false;
   MicWarningShown := false;
 
@@ -1082,6 +1101,7 @@ var
   BadPlayer:  integer;
   VideoFile:  IPath;
   BgFile:     IPath;
+  LineCounts: array [0..1] of integer;
 
   function FindNote(beat: integer): TPos;
   var
@@ -1223,6 +1243,13 @@ begin
     SongError();
     Exit;
   end;
+
+  // the lines of the song file, before a medley cuts them (sing feedback)
+  for Index := 0 to High(LineCounts) do
+    if (Index <= High(CurrentSong.Lines)) then
+      LineCounts[Index] := Length(CurrentSong.Lines[Index].Line)
+    else
+      LineCounts[Index] := 0;
 
   // Set up Medley timings
   if ScreenSong.Mode = smMedley then
@@ -1382,7 +1409,8 @@ begin
   end;
 
   // start recording the sing feedback of this song
-  SingFeedback.StartSong(CurrentSong, VocalsInput.Active, ScreenSong.DuetChange and CurrentSong.isDuet);
+  SingFeedback.StartSong(CurrentSong, VocalsInput.Active, ScreenSong.DuetChange and CurrentSong.isDuet,
+      LineCounts);
 
   // main text
   InitLyrics();
@@ -1491,6 +1519,9 @@ end;
 
 function TScreenSingController.Draw: boolean;
 begin
+  // a swallowed key that was released works again, also if it is pressed
+  // again before any other key event arrives
+  FeedbackKeySwallowed(0, 0);
   Result := screenSingViewRef.Draw();
 end;
 
@@ -1759,10 +1790,40 @@ begin
     Number := IntToStr(LineIndex + 1)
   else
     Number := '-';
+  // the lines of the song file, also in a medley that sings only some of them
   Result := Format(Language.Translate('SING_FEEDBACK_LINE_NUMBER'),
-      [Number, Length(CurrentSong.Lines[CP].Line)]);
+      [Number, SingFeedback.LineCount(CP)]);
   if (WithPart) then
     Result := 'P' + IntToStr(SingFeedback.PartOfTrack(CP)) + '  ' + Result;
+end;
+
+{ Ignores the key until it is released, see FeedbackSwallowKey. Text input
+  (CharCode) also ignores the character, e.g. the "m" repeated by the M
+  key. }
+procedure TScreenSingController.SwallowFeedbackKey(PressedKey: cardinal; CharCode: UCS4Char);
+begin
+  FeedbackSwallowChar := UCS4UpperCase(CharCode);
+  FeedbackSwallowKey := SDL_GetScancodeFromKey(PressedKey);
+end;
+
+function TScreenSingController.FeedbackKeySwallowed(PressedKey: cardinal; CharCode: UCS4Char): boolean;
+var
+  KeyState: PByteArray;
+begin
+  Result := false;
+  if (FeedbackSwallowKey = SDL_SCANCODE_UNKNOWN) then
+    Exit;
+  KeyState := PByteArray(SDL_GetKeyboardState(nil));
+  if (KeyState = nil) or (KeyState^[FeedbackSwallowKey] = 0) then
+  begin
+    // released: the key works again
+    FeedbackSwallowKey := SDL_SCANCODE_UNKNOWN;
+    Exit;
+  end;
+  if (CharCode <> 0) then
+    Result := (FeedbackSwallowChar <> 0) and (UCS4UpperCase(CharCode) = FeedbackSwallowChar)
+  else
+    Result := (SDL_GetScancodeFromKey(PressedKey) = FeedbackSwallowKey);
 end;
 
 { Opens the comment dialog for the line currently sung (see FindMarkTargets)
