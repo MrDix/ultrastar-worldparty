@@ -225,9 +225,11 @@ then the user data folder).
 Whenever the marks are written to the song folder, the file in the user
 data folder is removed; if it cannot be removed, its lower revision keeps
 it from being read. A marks file that cannot be read
-or is not valid is never overwritten: it is renamed to
-`....feedback.json.broken1` (2, 3, ...) when the next mark is saved, and
-if that fails, the marks are written to the other folder. If a mark
+or is not valid is never overwritten: at each save, both copies are
+checked again under the lock (see below); one that still cannot be read
+is renamed to `....feedback.json.broken1` (2, 3, ...) before the marks
+are written, and if renaming fails, the save is refused. A file that was
+repaired in the meantime is simply read as a valid copy. If a mark
 cannot be written anywhere, the game says so and the mark is not kept
 (the dialog's change is undone; in duets the change of both lines is
 written together or not at all).
@@ -236,21 +238,25 @@ All writers of the marks of a song (in both folders, also other game
 instances) take one lock first: the file `marks_<MD5 of the song file
 path>.lock` in the user data `feedback` folder, opened exclusively and,
 on Windows, deleted when it is closed if it can be (a lock file that
-cannot be deleted, e.g. left read-only, is held without being deleted, so
-it never blocks saving). If that folder provably cannot
-hold the file (it is missing and cannot be created, the media is
-write-protected, or no file can be created in it, e.g. a portable game on
-read-only media), the lock is
-`<song file name>.feedback.lock` next to the marks file in the song
-folder instead; a save fails only if neither place works. A lock file
-that exists but cannot be opened (held by another writer, or kept open by
-another program while it is being deleted) is waited for and does not
-send the lock to the song folder, so all writers use the same lock. Under the lock the game reads the
-revisions of both copies again. If one is newer than the marks it has in
-memory (another instance saved meanwhile), the save is refused ("could
-not be saved"), the dialog's change is undone and the newer marks are
-read, so the next save starts from them; nothing is merged. If the lock
-cannot be had within about a second, the save is refused the same way.
+cannot be deleted, e.g. left read-only, is held without being deleted,
+so it never blocks saving). If that folder provably cannot hold the file
+(it is missing and cannot be created, the media is write-protected, or
+no file can be created in it, e.g. a portable game on read-only media),
+the lock is `<song file name>.feedback.lock` next to the marks file in
+the song folder instead; a save fails only if neither place works. A
+lock file that exists but cannot be opened (held by another writer, or
+kept open by another program while it is being deleted) is waited for
+and does not send the lock to the song folder, so all writers use the
+same lock.
+
+Under the lock the game checks both copies again: a missing copy counts
+as revision 0, an unreadable one is moved aside (if that fails, the save
+is refused), and a valid one gives its revision. If a valid copy is
+newer than the marks the game has in memory (another instance saved
+meanwhile), the save is refused ("could not be saved"), the dialog's
+change is undone and the newer marks are read, so the next save starts
+from them; nothing is merged. If the lock cannot be had within about a
+second, the save is refused the same way.
 
 Restarting a song with R drops its pitch log so far; saved marks stay.
 Jumping between lines with the cursor keys keeps the pitch log: lines
