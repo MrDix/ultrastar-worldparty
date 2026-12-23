@@ -126,6 +126,9 @@ type
       fAudioStreamIndex: integer;
       fAudioStream: PAVStream;
       fAudioStreamPos: double; // stream position in seconds (locked by DecoderLock)
+      {$IFDEF FFMPEG5_UP}
+      fSkipEndPos:     double; // samples before this position are dropped (locked by DecoderLock)
+      {$ENDIF}
 
       // decoder pause/resume data
       fDecoderLocked:            boolean;
@@ -367,6 +370,7 @@ begin
 {$IFEND}
   fAudioStreamPos := 0;
   {$IFDEF FFMPEG5_UP}
+  fSkipEndPos := NegInfinity;
   fCodec := avcodec_find_decoder(fAudioStream^.codecpar^.codec_id);
   if (fCodec = nil) then
   begin
@@ -1043,7 +1047,10 @@ begin
         if (SkipToPTS <> AV_NOPTS_VALUE) then
         begin
           if (Packet^.pts <> AV_NOPTS_VALUE) and (Packet^.pts < SkipToPTS) then
-            PutSkippedSamples(Packet, SkipToPTS - Packet^.pts);
+            PutSkippedSamples(Packet, SkipToPTS - Packet^.pts)
+          else if (av_packet_get_side_data(Packet, AV_PKT_DATA_SKIP_SAMPLES, nil) = nil) then
+            // the decoder might not have finished with the previous seek
+            PutSkippedSamples(Packet, 0);
           SkipToPTS := AV_NOPTS_VALUE;
         end;
         // the queue is the new owner
@@ -1109,6 +1116,7 @@ procedure TFFmpegDecodeStream.FlushCodecBuffers();
 {$IFDEF FFMPEG5_UP}
 begin
   avcodec_flush_buffers(fCodecCtx);
+  fSkipEndPos := NegInfinity;
   // Drop samples kept by the converter. They would be played after a seek
   // and delay everything that follows.
   if (fSwrContext <> nil) then
@@ -1153,6 +1161,7 @@ function TFFmpegDecodeStream.DecodeFrame(): integer;
 var
   Packet: PAVPacket;
   SilenceInfo: PDouble;
+  PacketPos, SkippedTime: double;
 begin
   Result := -1;
 
@@ -1238,7 +1247,14 @@ begin
 
     // if available, update the stream position to the presentation time of this package
     if (Packet^.pts <> AV_NOPTS_VALUE) then
-      fAudioStreamPos := av_q2d(fAudioStream^.time_base) * Packet^.pts + GetSkippedTime(Packet);
+    begin
+      PacketPos := av_q2d(fAudioStream^.time_base) * Packet^.pts;
+      SkippedTime := GetSkippedTime(Packet);
+      if (SkippedTime > 0) then
+        fSkipEndPos := PacketPos + SkippedTime;
+      // the samples to drop might reach into the following packets
+      fAudioStreamPos := Max(PacketPos, fSkipEndPos);
+    end;
 
     av_packet_free(@Packet);
   end;
