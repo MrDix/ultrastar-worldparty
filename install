@@ -2,9 +2,14 @@
 # Builds and installs the game on Debian, Ubuntu and similar systems.
 set -e
 sudo apt-get update
+# only version 2 shows visualizations
+projectm=
+case $(apt-cache policy libprojectm-dev | sed -n 's/^ *Candidate: //p') in
+  2.*) projectm=libprojectm-dev ;;
+esac
 sudo apt-get install -y automake autoconf make g++ pkg-config fpc libsdl2-dev \
   libsdl2-image-dev libavcodec-dev libavformat-dev libavutil-dev libswresample-dev \
-  libswscale-dev libsqlite3-dev libfreetype-dev liblua5.4-dev libopencv-dev libprojectm-dev
+  libswscale-dev libsqlite3-dev libfreetype-dev liblua5.4-dev libopencv-dev $projectm
 ./autogen.sh
 ./configure
 make

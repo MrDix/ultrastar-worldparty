@@ -46,8 +46,8 @@ desktop.
 it at first. Try to open it once, then choose *Open Anyway* in *System
 Settings → Privacy & Security* (or run `xattr -dr com.apple.quarantine
 /Applications/WorldParty.app`). The system asks for the permission to use
-the microphone when the first song starts; it can be changed later in
-*Privacy & Security → Microphone*.
+the microphone while the game starts, as it looks for the available
+microphones; it can be changed later in *Privacy & Security → Microphone*.
 
 ### Where the files are
 
@@ -71,15 +71,16 @@ such as `/dev/video4`.
 
 **Windows:** Free Pascal 3.2.2 (i386), see `.github/workflows/build.yml`.
 
-**Linux:** Free Pascal 3.2.2, FFmpeg 5 or later, and the development files of
+**Linux:** Free Pascal 3.2.2, FFmpeg 5 to 8, and the development files of
 SDL2, SDL2_image, freetype, SQLite and Lua (5.1 to 5.4); optional: OpenCV 4
-(webcam), projectM 2 (visualizations). On Debian 12, Ubuntu 24.04 or later:
+(webcam), projectM 2 (visualizations). On Debian 12 and 13, Ubuntu 24.04 and
+26.04:
 
 ```sh
 sudo apt install fpc g++ make autoconf automake pkg-config \
   libsdl2-dev libsdl2-image-dev libfreetype-dev libsqlite3-dev liblua5.4-dev \
   libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev \
-  libopencv-dev libprojectm-dev
+  libopencv-dev
 ./autogen.sh
 ./configure
 make
@@ -87,6 +88,10 @@ make check            # unit tests
 game/WorldParty       # start without installing
 sudo make install     # or install it
 ```
+
+For visualizations install `libprojectm-dev`, too, on Ubuntu. The packages of
+Debian 12 and 13 contain projectM 3, which is not supported; the game works
+without visualizations there.
 
 **Packages for Linux and macOS:** `dists/build-deps.sh <folder>` downloads and
 builds the libraries, `dists/linux/package.sh <folder>` or
@@ -103,20 +108,24 @@ the game has written. `tests/make_test_song.py` only creates the song.
 
 All are built from the official source releases without changes (projectM: a
 small patch in `dists/patches`); versions, addresses and checksums are in
-`dists/build-deps.sh`, the licence texts are part of the packages.
+`dists/build-deps.sh`. The licence texts are part of the packages, on Linux in
+`usr/share/doc/ultrastar-worldparty`, on macOS in
+`Contents/Resources/library-licenses` of the application. The software is
+based in part on the work of the Independent JPEG Group.
 
 | Library | Licence |
 |---|---|
-| SDL2, SDL2_image | zlib |
+| SDL2, SDL2_image | zlib (parts: BSD, MIT) |
 | FFmpeg (decoders only, no GPL parts) | LGPL 2.1 or later |
 | dav1d | BSD 2-clause |
 | libwebp | BSD 3-clause |
-| FreeType | FreeType License |
+| FreeType | FreeType License (parts: MIT) |
 | Lua | MIT |
-| OpenCV | Apache 2.0 |
-| projectM | LGPL 2.1 or later |
+| OpenCV | Apache 2.0 (SoftFloat in it: BSD 3-clause) |
+| libjpeg-turbo (part of OpenCV) | IJG and BSD 3-clause |
+| projectM | LGPL 2.1 or later (parts: BSD, MIT) |
 | SQLite (Linux: from the build system) | public domain |
-| AppImage runtime (Linux) | MIT |
+| AppImage runtime (Linux) | MIT, contains libfuse (LGPL 2.1), squashfuse, zstd, zlib, mimalloc and musl |
 
 The proprietary audio library of the Windows version is not used on Linux and
 macOS; SDL and FFmpeg do its work there.
