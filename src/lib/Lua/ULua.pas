@@ -41,12 +41,7 @@ const
   LUA_LIB_NAME = 'lua' + LUA_VERSION_MAJOR + '.' + lua_VERSION_MINOR + '.dll';
 {$ENDIF}
 {$IFDEF UNIX}
-  {$IFDEF DARWIN}
-    LUA_LIB_NAME = 'liblua.dylib';
-    {$linklib liblua}
-  {$ELSE}
-    LUA_LIB_NAME = lua_lib_name;
-  {$ENDIF}
+  LUA_LIB_NAME = lua_lib_name;
 {$ENDIF}
 
 type

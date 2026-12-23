@@ -47,6 +47,9 @@ const
   {$IFDEF UNIX}
     {$IFDEF DARWIN}
       IMG_LibName = 'libSDL2_image.dylib';
+      {$IFDEF FPC}
+        {$LINKLIB libSDL2_image}
+      {$ENDIF}
     {$ELSE}
       {$IFDEF FPC}
         IMG_LibName = 'libSDL2_image.so';

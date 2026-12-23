@@ -114,28 +114,6 @@ AC_ARG_ENABLE(debug,
   [test $enableval = "yes" && ENABLE_DEBUG="yes"], [])
 AC_SUBST(ENABLE_DEBUG)
 
-# OSX Packaging
-AC_ARG_ENABLE(osx-fink, [AS_HELP_STRING([--enable-osx-fink], [Enable fink packaging for OSX])])
-AC_ARG_ENABLE(osx-brew, [AS_HELP_STRING([--enable-osx-brew], [Enable homebrew packaging for OSX])])
-
-if [[ x$enable_osx_fink != x -a x$enable_osx_brew != x ]]; then
-    AC_MSG_ERROR([
-!!! You can't use --enable-osx-fink with --enable-osx-brew at the same time
-])
-fi
-
-# Default (homebrew)
-USE_OSX_PACKAGING="brew"
-USE_OSX_PACKAGING_LIBDIR="/usr/local/lib"
-
-if [[ x$enable_osx_fink != x ]]; then
-    USE_OSX_PACKAGING="fink"
-    USE_OSX_PACKAGING_LIBDIR="/sw/lib"
-fi
-
-AC_SUBST(USE_OSX_PACKAGING, $USE_OSX_PACKAGING)
-AC_SUBST(USE_OSX_PACKAGING_LIBDIR, $USE_OSX_PACKAGING_LIBDIR)
-
 # -----------------------------------------
 # check for compilers
 # -----------------------------------------
@@ -233,6 +211,10 @@ old_LIBS=$LIBS
 AC_SEARCH_LIBS([luaL_newstate], [$lua_lib_candidates], [lua_LIB_NAME=${ac_cv_search_luaL_newstate#-l}], [], [$lua_LIBS])
 LIBS=$old_LIBS
 AC_SUBST(lua_LIB_NAME)
+# the compiler for macOS does not link libraries by the name in "external"
+if test x$FPC_PLATFORM = xdarwin; then
+    LIBS="$LIBS -l$lua_LIB_NAME"
+fi
 
 # find FFMpeg
 # Note: do not use the min/max version parameters with ffmpeg
@@ -242,21 +224,7 @@ AC_SUBST(lua_LIB_NAME)
 #   A check for version >=52.0.0 will return version 0d.51.1.2
 #   although it is lower because pkg-config is confused by the 0d.
 # Use [mylib]_VERSION_INT for version-checking instead
-PKG_HAVE([libavcodec], [libavcodec], check)
-# The following finds libavcodec.pc in its new location on Mac OS X.
-# It only takes the last from the list, assuming that this is the latest
-# version.
-if [[ x$libavcodec_HAVE = xno -a x$FPC_PLATFORM = xdarwin ]]; then
-    if [[ x$enable_osx_fink != x ]]; then
-        PKG_CONFIG_PATH=`find /sw/lib -name libavcodec.pc | tail -n 1 | xargs dirname`:$PKG_CONFIG_PATH
-    elif [[ x$enable_osx_brew != x ]]; then
-        PKG_CONFIG_PATH=`find /usr/local/opt/ffmpeg*/lib /usr/local/lib -name libavcodec.pc | tail -n 1 | xargs dirname`:$PKG_CONFIG_PATH
-    else
-        PKG_CONFIG_PATH=`find $FPCDIR/lib/ffmpeg* -name libavcodec.pc | tail -n 1 | xargs dirname`:$PKG_CONFIG_PATH
-    fi
-    export PKG_CONFIG_PATH
-    PKG_HAVE([libavcodec], [libavcodec], yes)
-fi
+PKG_HAVE([libavcodec], [libavcodec], yes)
 PKG_VERSION([libavcodec], [libavcodec])
 PKG_HAVE([libavformat], [libavformat], yes)
 PKG_VERSION([libavformat], [libavformat])
@@ -334,6 +302,10 @@ if [[ "$libprojectM_VERSION_MAJOR" -ge 1 ]]; then
     if test x$ac_cv_prog_ppc_copy_dt_needed_entries = xyes ; then
         PFLAGS_EXTRA="$PFLAGS_EXTRA -k\"--copy-dt-needed-entries\""
     fi
+    # the linker of macOS wants to know the C++ library
+    if test x$FPC_PLATFORM = xdarwin; then
+        LIBS="$LIBS -lc++"
+    fi
     AC_LANG_POP([C++])
 else
     libprojectM_USE_CWRAPPER=no
@@ -384,7 +356,8 @@ AC_SUBST(USE_WEBCAM, $webcam_HAVE)
 
 # determine linker-flags
 if test x$FPC_PLATFORM = xdarwin; then
-  LDFLAGS="-macosx_version_min 10.4 -undefined dynamic_lookup -headerpad_max_install_names -L/usr/X11/lib"
+  # the executable of the application bundle finds its libraries there
+  LDFLAGS="-headerpad_max_install_names -rpath @executable_path/../Frameworks $LDFLAGS"
 fi
 #LIBS=
 AC_SUBST(LDFLAGS)
@@ -428,9 +401,6 @@ AC_MSG_NOTICE([
 
 if test x$FPC_PLATFORM = xdarwin; then
     AC_MSG_NOTICE([
-!!! Special target for OSX are:
-!!! "make macosx-standalone-app" to create a standalone .app
-!!! "make macosx-dmg" to create a dmg archive with standalone .app
-!!! Selected packaging: $USE_OSX_PACKAGING with libdir $USE_OSX_PACKAGING_LIBDIR
+!!! See dists/macos/package.sh for building an application bundle.
                    ])
 fi
