@@ -1,0 +1,5 @@
+# files that are executed or processed by a shell need unix line ends
+*.sh  text eol=lf
+*.in  text eol=lf
+*.ac  text eol=lf
+*.m4  text eol=lf
