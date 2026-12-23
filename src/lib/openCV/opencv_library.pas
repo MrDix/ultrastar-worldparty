@@ -36,6 +36,11 @@ uses
 {* Returns NilHandle if the library is not available. *}
 function WebcamLibrary: TLibHandle;
 
+{* Replaces the function of dynlibs in the units that use this one. The names
+ * have a prefix in the library, OpenCV itself might have functions with the
+ * original names. *}
+function GetProcAddress(Lib: TLibHandle; const Name: AnsiString): Pointer;
+
 implementation
 
 uses
@@ -77,6 +82,11 @@ begin
       Handle := LoadLibrary(LIBRARY_NAME);
   end;
   Result := Handle;
+end;
+
+function GetProcAddress(Lib: TLibHandle; const Name: AnsiString): Pointer;
+begin
+  Result := dynlibs.GetProcAddress(Lib, 'worldparty_' + Name);
 end;
 
 end.

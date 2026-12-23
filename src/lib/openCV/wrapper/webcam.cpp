@@ -104,7 +104,7 @@ template <typename Operation> static void apply(Image *dst, Operation op) {
   }
 }
 
-API Image *cvCreateImage(Size size, int depth, int channels) {
+API Image *worldparty_cvCreateImage(Size size, int depth, int channels) {
   if (depth != 8 || channels < 1 || channels > 4 || size.width <= 0 ||
       size.height <= 0 || size.width > 32768 || size.height > 32768)
     return nullptr;
@@ -128,7 +128,7 @@ API Image *cvCreateImage(Size size, int depth, int channels) {
   return image;
 }
 
-API void cvReleaseImage(Image **image) {
+API void worldparty_cvReleaseImage(Image **image) {
   if (image == nullptr || *image == nullptr)
     return;
   std::free((*image)->imageData);
@@ -136,35 +136,35 @@ API void cvReleaseImage(Image **image) {
   *image = nullptr;
 }
 
-API Image *cvCloneImage(const Image *image) {
+API Image *worldparty_cvCloneImage(const Image *image) {
   if (image == nullptr)
     return nullptr;
-  Image *copy = cvCreateImage(Size{image->width, image->height}, image->depth,
+  Image *copy = worldparty_cvCreateImage(Size{image->width, image->height}, image->depth,
                               image->nChannels);
   if (copy != nullptr)
     std::memcpy(copy->imageData, image->imageData, image->imageSize);
   return copy;
 }
 
-API void cvCvtColor(const Image *src, Image *dst, int code) {
+API void worldparty_cvCvtColor(const Image *src, Image *dst, int code) {
   /* the values of the conversion codes are the same in all versions */
   apply(dst, [&](cv::Mat &out) { cv::cvtColor(wrap(src), out, code); });
 }
 
-API void cvEqualizeHist(const Image *src, Image *dst) {
+API void worldparty_cvEqualizeHist(const Image *src, Image *dst) {
   apply(dst, [&](cv::Mat &out) { cv::equalizeHist(wrap(src), out); });
 }
 
-API void cvNot(const Image *src, Image *dst) {
+API void worldparty_cvNot(const Image *src, Image *dst) {
   apply(dst, [&](cv::Mat &out) { cv::bitwise_not(wrap(src), out); });
 }
 
-API void cvAbsDiff(const Image *src1, const Image *src2, Image *dst) {
+API void worldparty_cvAbsDiff(const Image *src1, const Image *src2, Image *dst) {
   apply(dst,
         [&](cv::Mat &out) { cv::absdiff(wrap(src1), wrap(src2), out); });
 }
 
-API void cvAddS(const Image *src, Scalar value, Image *dst, const Image *) {
+API void worldparty_cvAddS(const Image *src, Scalar value, Image *dst, const Image *) {
   apply(dst, [&](cv::Mat &out) {
     cv::add(wrap(src),
             cv::Scalar(value.val[0], value.val[1], value.val[2], value.val[3]),
@@ -172,12 +172,12 @@ API void cvAddS(const Image *src, Scalar value, Image *dst, const Image *) {
   });
 }
 
-API void cvFlip(const Image *src, Image *dst, int mode) {
+API void worldparty_cvFlip(const Image *src, Image *dst, int mode) {
   apply(dst != nullptr ? dst : const_cast<Image *>(src),
         [&](cv::Mat &out) { cv::flip(wrap(src).clone(), out, mode); });
 }
 
-API double cvThreshold(const Image *src, Image *dst, double threshold,
+API double worldparty_cvThreshold(const Image *src, Image *dst, double threshold,
                        double maximum, int type) {
   double result = 0;
   apply(dst, [&](cv::Mat &out) {
@@ -186,34 +186,34 @@ API double cvThreshold(const Image *src, Image *dst, double threshold,
   return result;
 }
 
-API void cvDilate(const Image *src, Image *dst, void *, int iterations) {
+API void worldparty_cvDilate(const Image *src, Image *dst, void *, int iterations) {
   apply(dst, [&](cv::Mat &out) {
     cv::dilate(wrap(src), out, cv::Mat(), cv::Point(-1, -1), iterations);
   });
 }
 
-API void cvErode(const Image *src, Image *dst, void *, int iterations) {
+API void worldparty_cvErode(const Image *src, Image *dst, void *, int iterations) {
   apply(dst, [&](cv::Mat &out) {
     cv::erode(wrap(src), out, cv::Mat(), cv::Point(-1, -1), iterations);
   });
 }
 
 /* only the type CV_BLUR (1), a simple box filter, is used */
-API void cvSmooth(const Image *src, Image *dst, int, int size1, int size2,
+API void worldparty_cvSmooth(const Image *src, Image *dst, int, int size1, int size2,
                   double, double) {
   apply(dst, [&](cv::Mat &out) {
     cv::blur(wrap(src), out, cv::Size(size1, size2 > 0 ? size2 : size1));
   });
 }
 
-API void cvCanny(const Image *src, Image *dst, double threshold1,
+API void worldparty_cvCanny(const Image *src, Image *dst, double threshold1,
                  double threshold2, int aperture) {
   apply(dst, [&](cv::Mat &out) {
     cv::Canny(wrap(src), out, threshold1, threshold2, aperture);
   });
 }
 
-API Capture *cvCreateCameraCapture(int index) {
+API Capture *worldparty_cvCreateCameraCapture(int index) {
   Capture *capture = nullptr;
   try {
     capture = new Capture;
@@ -231,18 +231,18 @@ API Capture *cvCreateCameraCapture(int index) {
   return nullptr;
 }
 
-API void cvReleaseCapture(Capture **capture) {
+API void worldparty_cvReleaseCapture(Capture **capture) {
   if (capture == nullptr || *capture == nullptr)
     return;
   try {
-    cvReleaseImage(&(*capture)->image);
+    worldparty_cvReleaseImage(&(*capture)->image);
     delete *capture;
   } catch (...) {
   }
   *capture = nullptr;
 }
 
-API int cvSetCaptureProperty(Capture *capture, int property, double value) {
+API int worldparty_cvSetCaptureProperty(Capture *capture, int property, double value) {
   try {
     if (capture != nullptr)
       return capture->device.set(property, value) ? 1 : 0;
@@ -252,7 +252,7 @@ API int cvSetCaptureProperty(Capture *capture, int property, double value) {
 }
 
 /* The returned image belongs to the capture and is valid until the next call */
-API Image *cvQueryFrame(Capture *capture) {
+API Image *worldparty_cvQueryFrame(Capture *capture) {
   try {
     if (capture != nullptr && capture->device.read(capture->frame) &&
         !capture->frame.empty() && capture->frame.type() == CV_8UC3) {
@@ -260,8 +260,8 @@ API Image *cvQueryFrame(Capture *capture) {
       Image *&image = capture->image;
       if (image == nullptr || image->width != frame.cols ||
           image->height != frame.rows) {
-        cvReleaseImage(&image);
-        image = cvCreateImage(Size{frame.cols, frame.rows}, 8, 3);
+        worldparty_cvReleaseImage(&image);
+        image = worldparty_cvCreateImage(Size{frame.cols, frame.rows}, 8, 3);
       }
       if (image != nullptr) {
         cv::Mat target = wrap(image);
