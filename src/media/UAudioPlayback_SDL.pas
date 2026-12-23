@@ -47,6 +47,7 @@ type
     private
       Latency: double;
       function EnumDevices(): boolean;
+      function OpenDevice(): boolean;
     protected
       function InitializeAudioPlaybackEngine(): boolean; override;
       function StartAudioPlaybackEngine(): boolean;      override;
@@ -59,6 +60,9 @@ type
   end;
 
   
+// not part of the SDL2 units
+function SDL_setenv(name, value: PAnsiChar; overwrite: integer): integer; cdecl; external SDL_LibName;
+
 { TAudioPlayback_SDL }
 
 procedure SDLAudioCallback(userdata: Pointer; stream: PByteArray; len: integer); cdecl;
@@ -84,14 +88,30 @@ begin
   Result := true;
 end;
 
+{**
+ * The game needs a playback engine to keep the time of a song. If there is no
+ * usable audio device (e.g. no sound card or no sound server), SDL's dummy
+ * driver is used, so the game still runs but stays silent.
+ *}
 function TAudioPlayback_SDL.InitializeAudioPlaybackEngine(): boolean;
+begin
+  EnumDevices();
+  Result := OpenDevice();
+  if not Result then
+  begin
+    Log.LogError('No audio device available, the game will be silent', 'TAudioPlayback_SDL.InitializeAudioPlaybackEngine');
+    SDL_QuitSubSystem(SDL_INIT_AUDIO);
+    SDL_setenv('SDL_AUDIODRIVER', 'dummy', 1);
+    Result := OpenDevice();
+  end;
+end;
+
+function TAudioPlayback_SDL.OpenDevice(): boolean;
 var
   DesiredAudioSpec, ObtainedAudioSpec: TSDL_AudioSpec;
   SampleBufferSize: integer;
 begin
   Result := false;
-
-  EnumDevices();
 
   if (SDL_InitSubSystem(SDL_INIT_AUDIO) = -1) then
   begin

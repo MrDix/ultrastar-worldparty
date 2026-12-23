@@ -134,7 +134,8 @@ begin
   Log.LogInfo('Using ' + SDL_GetCurrentAudioDriver + ' driver', 'SDL');
 
   maxDevices := SDL_GetNumAudioDevices(1);
-  if maxDevices < 1 then
+  // -1: the devices cannot be listed, but there might be a default device
+  if maxDevices < 0 then
     maxDevices := 1;
 
   // init array-size to max. input-devices count
@@ -208,7 +209,10 @@ begin
     Exit;
 
   Initialized := true;
-  Result := EnumDevices();
+  if not EnumDevices() then
+    Log.LogWarn('No microphone found', 'SDL');
+  // the game can be used without a microphone
+  Result := true;
 end;
 
 function TAudioInput_SDL.FinalizeRecord: boolean;
