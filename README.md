@@ -24,12 +24,107 @@ Official Website:  https://ultrastar-es.org
 ## Documentation
 Visit our [Wiki](https://github.com/ultrastares/ultrastar-worldparty/wiki) to get help about how to compile the game, see changelog, etc..
 
+## Installing and starting
+
+The packages are built by the CI of this repository (artifacts of the
+workflow runs **Build** and **Linux and macOS**).
+
+| System | Package | Start |
+|---|---|---|
+| Windows 7 or later | installer or portable archive | start menu or `WorldParty.exe` |
+| Linux x86_64 with glibc 2.35 or later (2022) | `WorldParty-linux-x86_64-….AppImage` | `chmod +x` the file and start it, nothing has to be installed |
+| | `WorldParty-linux-x86_64-….tar.gz` | unpack it anywhere, start `WorldParty` in the folder |
+| macOS 11 or later, separate for `arm64` (Apple processors) and `x86_64` (Intel) | `WorldParty-macos-….dmg` | drag the application to the folder Applications |
+
+**Linux:** X11 and Wayland, PulseAudio, PipeWire, ALSA and JACK are
+supported; `SDL_VIDEODRIVER` (`x11`, `wayland`) and `SDL_AUDIODRIVER`
+(`pulseaudio`, `pipewire`, `alsa`, `jack`) choose one if the automatic
+choice does not work. OpenGL drivers have to be installed, as on every
+desktop.
+
+**macOS:** the application is not notarized, so the system refuses to open
+it at first. Try to open it once, then choose *Open Anyway* in *System
+Settings → Privacy & Security* (or run `xattr -dr com.apple.quarantine
+/Applications/WorldParty.app`). The system asks for the permission to use
+the microphone when the first song starts; it can be changed later in
+*Privacy & Security → Microphone*.
+
+### Where the files are
+
+| | Windows | Linux | macOS |
+|---|---|---|---|
+| Settings, scores, screenshots, playlists | `%APPDATA%\WorldParty` | `~/.ultrastar-worldparty` | `~/Library/Application Support/UltraStar WorldParty` |
+| Songs (more folders can be added) | `songs` in the folder above | `songs` in the folder above | `songs` in the folder above and `~/Music/UltraStar WorldParty` |
+| Log files | next to the settings | `logs` in the folder above | `~/Library/Logs/UltraStar WorldParty` |
+
+If the game is started from a folder with all its files that the user can
+write to (portable use, or the `game` folder of the source code),
+everything is in this folder instead.
+
+### Webcam
+
+On Linux and macOS the menu offers the first two cameras. The environment
+variable `WORLDPARTY_WEBCAM` selects another source, on Linux a device file
+such as `/dev/video4`.
+
+## Building
+
+**Windows:** Free Pascal 3.2.2 (i386), see `.github/workflows/build.yml`.
+
+**Linux:** Free Pascal 3.2.2, FFmpeg 5 or later, and the development files of
+SDL2, SDL2_image, freetype, SQLite and Lua (5.1 to 5.4); optional: OpenCV 4
+(webcam), projectM 2 (visualizations). On Debian 12, Ubuntu 24.04 or later:
+
+```sh
+sudo apt install fpc g++ make autoconf automake pkg-config \
+  libsdl2-dev libsdl2-image-dev libfreetype-dev libsqlite3-dev liblua5.4-dev \
+  libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev \
+  libopencv-dev libprojectm-dev
+./autogen.sh
+./configure
+make
+make check            # unit tests
+game/WorldParty       # start without installing
+sudo make install     # or install it
+```
+
+**Packages for Linux and macOS:** `dists/build-deps.sh <folder>` downloads and
+builds the libraries, `dists/linux/package.sh <folder>` or
+`dists/macos/package.sh <folder>` builds the game, runs the unit tests and
+creates the packages in `dists/output`. The tools that are needed are listed
+in `.github/workflows/linux-macos.yml`.
+
+**Tests:** besides `make check`, `tests/smoke_test.py <executable> <folder>`
+plays a generated song in the real game (menu, song selection, singing with
+video, jumping between lines, comment dialog, score) and checks the files
+the game has written. `tests/make_test_song.py` only creates the song.
+
+### Libraries in the packages for Linux and macOS
+
+All are built from the official source releases without changes (projectM: a
+small patch in `dists/patches`); versions, addresses and checksums are in
+`dists/build-deps.sh`, the licence texts are part of the packages.
+
+| Library | Licence |
+|---|---|
+| SDL2, SDL2_image | zlib |
+| FFmpeg (decoders only, no GPL parts) | LGPL 2.1 or later |
+| dav1d | BSD 2-clause |
+| libwebp | BSD 3-clause |
+| FreeType | FreeType License |
+| Lua | MIT |
+| OpenCV | Apache 2.0 |
+| projectM | LGPL 2.1 or later |
+| SQLite (Linux: from the build system) | public domain |
+| AppImage runtime (Linux) | MIT |
+
+The proprietary audio library of the Windows version is not used on Linux and
+macOS; SDL and FFmpeg do its work there.
+
 ## Song directories
 
-The game reads its settings from `config.ini`. When installed with the
-installer, the file lives in the per-user application data folder
-(`%APPDATA%\WorldParty` on Windows); when the game folder itself is
-writable (portable use), it sits next to the executable instead.
+The game reads its settings from `config.ini`, see [Where the files
+are](#where-the-files-are).
 
 Song folders are configured in the `[Directories]` section:
 
@@ -342,11 +437,11 @@ that are sung again add their beats again, with the same beat numbers.
   is four times the value in the song file), `duet`, and `trackParts`:
   the chart part (1 for `P1`, 2 for `P2`) sung on each track, e.g. `[2,
   1]` when the duet parts were swapped in the song menu (`[1]` for songs
-  that are no duets). `md5` is the value the game uses for its scores: on
-  Windows a digest of the body lines of the song file (notes, line
-  breaks, part markers) as the parser read them, not of the whole file,
-  `unknown` on other systems. It is not comparable to a digest of the
-  file and not meant to identify a chart; `chartDigest` is.
+  that are no duets). `md5` is the value the game uses for its scores: a
+  digest of the body lines of the song file (notes, line breaks, part
+  markers) as the parser read them, not of the whole file. It is not
+  comparable to a digest of the file and not meant to identify a chart;
+  `chartDigest` is.
 * `source`: `microphone`, or `vocals` when the developer option
   `VocalsInput` analyzed the song's `#VOCALS` track instead.
 * `lineSeeks`: the number of jumps between lines; when it is not 0,
