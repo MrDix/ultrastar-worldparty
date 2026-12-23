@@ -153,8 +153,16 @@ interface
   {$DEFINE DGL_LINUX}
 {$ENDIF}
 
+// Let SDL load OpenGL on all systems except Windows. SDL knows which library
+// belongs to the current context (GLX, EGL on Wayland, framework on macOS).
+// GLU is not needed: the few functions used by the game are part of this unit.
+{$IFDEF UNIX}
+  {$DEFINE DGL_SDL}
+  {$UNDEF DGL_LINUX}
+{$ENDIF}
+
 {$IFDEF DARWIN}  // Mac OS X and FPC
-   {$DEFINE DGL_MAC}
+   {$IFNDEF DGL_SDL}{$DEFINE DGL_MAC}{$ENDIF}
 {$ENDIF}
 
 {$IFDEF DELPHI}  // Mac OS X add Delphi
@@ -169,6 +177,7 @@ uses
   {$IFDEF DGL_WIN}, Windows{$ENDIF}
   {$IFDEF DGL_64BIT} ,math {$ENDIF}
   {$IFDEF DGL_LINUX}, X, XLib, XUtil{$ENDIF}
+  {$IFDEF DGL_SDL}, sdl2{$ENDIF}
   ;
 
 type
@@ -15141,8 +15150,52 @@ const
   RTLD_DEFAULT = Pointer(-2);
 {$ENDIF}{$ENDIF}
 
+{$IFDEF DGL_SDL}
+// Replacements for GLU functions
+
+function sdlProject(objx, objy, objz: GLdouble; const modelMatrix: TGLMatrixd4; const projMatrix: TGLMatrixd4; const viewport: TVector4i; winx, winy, winz: PGLdouble): GLint; cdecl;
+var
+  Eye, Clip: array[0..3] of double;
+  I: integer;
+begin
+  Result := 0;
+  for I := 0 to 3 do
+    Eye[I] := objx * modelMatrix[0, I] + objy * modelMatrix[1, I] +
+              objz * modelMatrix[2, I] + modelMatrix[3, I];
+  for I := 0 to 3 do
+    Clip[I] := Eye[0] * projMatrix[0, I] + Eye[1] * projMatrix[1, I] +
+               Eye[2] * projMatrix[2, I] + Eye[3] * projMatrix[3, I];
+  if Clip[3] = 0 then
+    Exit;
+  winx^ := viewport[0] + viewport[2] * (Clip[0] / Clip[3] + 1) / 2;
+  winy^ := viewport[1] + viewport[3] * (Clip[1] / Clip[3] + 1) / 2;
+  winz^ := (Clip[2] / Clip[3] + 1) / 2;
+  Result := 1;
+end;
+
+function sdlErrorString(errCode: GLEnum): PAnsiChar; cdecl;
+begin
+  case errCode of
+    GL_NO_ERROR:                      Result := 'no error';
+    GL_INVALID_ENUM:                  Result := 'invalid enumerant';
+    GL_INVALID_VALUE:                 Result := 'invalid value';
+    GL_INVALID_OPERATION:             Result := 'invalid operation';
+    GL_STACK_OVERFLOW:                Result := 'stack overflow';
+    GL_STACK_UNDERFLOW:               Result := 'stack underflow';
+    GL_OUT_OF_MEMORY:                 Result := 'out of memory';
+    GL_INVALID_FRAMEBUFFER_OPERATION: Result := 'invalid framebuffer operation';
+    else                              Result := 'unknown error';
+  end;
+end;
+{$ENDIF}
+
 function dglLoadLibrary(Name: PChar): Pointer;
 begin
+  {$IFDEF DGL_SDL}
+  // Already loaded by SDL when the context was created. There is no handle.
+  Result := @GL_LibHandle;
+  {$ENDIF}
+
   {$IFDEF DGL_WIN}
   Result := Pointer(LoadLibrary(Name));
   {$ENDIF}
@@ -15166,6 +15219,10 @@ begin
   if LibHandle = nil then
     Result := False
   else
+    {$IFDEF DGL_SDL}
+    Result := True;
+    {$ENDIF}
+
     {$IFDEF DGL_WIN}
     Result := FreeLibrary(HMODULE(LibHandle));
     {$ENDIF}
@@ -15189,6 +15246,9 @@ begin
   if LibHandle = nil then
     LibHandle := GL_LibHandle;
 
+  {$IFDEF DGL_SDL}
+    Result := SDL_GL_GetProcAddress(ProcName);
+  {$ENDIF}
 
   {$IFDEF DGL_WIN}
     Result := GetProcAddress(HMODULE(LibHandle), ProcName);
@@ -15306,7 +15366,12 @@ begin
 
   // load library
   GL_LibHandle := dglLoadLibrary(PChar(LibName));
+  {$IFDEF DGL_SDL}
+  gluProject := @sdlProject;
+  gluErrorString := @sdlErrorString;
+  {$ELSE}
   GLU_LibHandle := dglLoadLibrary(PChar(GLULibName));
+  {$ENDIF}
 
   // load GL functions
   if (GL_LibHandle <> nil) then begin
