@@ -1,46 +1,26 @@
-#!/bin/bash
-cd "$1/src"
-if [ $2 == "compile-so" ]
-then
-    echo "Not implemented"
-    exit
-fi
-if [[ $2 =~ debug ]]
-then
-    name=WorldPartyDebug
-    parameters="-g -gl -dDEBUG_MODE"
-else
-    name=WorldParty
-    parameters="-O4 -Xs"
-fi
-if [[ $2 =~ compile ]]
-then
-    if [[ $2 =~ snap ]]
-    then
-        if [ -f config-linux.inc ]
-        then
-            mv config-linux.inc config-linux-install.inc
-            mv paths.inc paths-install.inc
-        fi
-        cp ../dists/linux/config-ubuntu.inc config-linux.inc
-        cp ../dists/linux/paths-ubuntu.inc paths.inc
-    fi
-    target=../build/fpc-$(uname -m)-$(uname -s)/
-    rm -rf $target ../game/$name
-    mkdir -p $target
-    fpc WorldParty.dpr -FE../game -FU$target $parameters -o$name
-    if [ -f $target/link.res ]
-    then
-        mv $target/link.res ../res/
-    fi
-    if [ -f config-linux-install.inc ]
-    then
-        mv config-linux-install.inc config-linux.inc
-        mv paths-install.inc paths.inc
-    fi
-fi
-if [ -f ../game/$name ] && [[ $2 =~ execute ]]
-then
-    ../game/$name -Benchmark
-fi
-echo $2
+#!/bin/sh
+# Used by the tasks for the editors in dists/atom and dists/vscode.
+#
+#   compile.sh <folder of the project> <command>
+#
+# Commands: compile, compile-debug, compile-execute, compile-debug-execute,
+# execute (starts the game that was compiled last), compile-so (webcam library)
+set -e
+cd "$1"
+name=WorldParty
+case $2 in
+  *debug*) name=WorldPartyDebug ;;
+esac
+case $2 in
+  compile*)
+    [ -f Makefile ] || { ./autogen.sh && ./configure; }
+    ;;
+esac
+case $2 in
+  compile-so) make all-deps ;;
+  compile-debug*) make debug USDXWP_BIN_NAME=$name ;;
+  compile*) make USDXWP_BIN_NAME=$name ;;
+esac
+case $2 in
+  *execute) game/$name -Benchmark ;;
+esac
