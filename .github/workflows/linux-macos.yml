@@ -45,6 +45,10 @@ jobs:
             os: ubuntu-22.04
             script: dists/linux/package.sh
             executable: WorldParty-linux-*.AppImage
+          - name: Linux arm64
+            os: ubuntu-22.04-arm
+            script: dists/linux/package.sh
+            executable: WorldParty-linux-*.AppImage
           - name: macOS arm64
             os: macos-latest
             script: dists/macos/package.sh

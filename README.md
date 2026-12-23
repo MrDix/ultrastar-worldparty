@@ -32,8 +32,8 @@ workflow runs **Build** and **Linux and macOS**).
 | System | Package | Start |
 |---|---|---|
 | Windows 7 or later | installer or portable archive | start menu or `WorldParty.exe` |
-| Linux x86_64 with glibc 2.35 or later (2022) | `WorldParty-linux-x86_64-….AppImage` | `chmod +x` the file and start it, nothing has to be installed |
-| | `WorldParty-linux-x86_64-….tar.gz` | unpack it anywhere, start `WorldParty` in the folder |
+| Linux with glibc 2.35 or later (2022), separate for `x86_64` and `aarch64` (64-bit ARM) | `WorldParty-linux-….AppImage` | `chmod +x` the file and start it, nothing has to be installed |
+| | `WorldParty-linux-….tar.gz` | unpack it anywhere, start `WorldParty` in the folder |
 | macOS 11 or later, separate for `arm64` (Apple processors) and `x86_64` (Intel) | `WorldParty-macos-….dmg` | drag the application to the folder Applications |
 
 **Linux:** X11 and Wayland, PulseAudio, PipeWire, ALSA and JACK are
