@@ -1073,6 +1073,8 @@ var
   {$ELSE}
   FileName: RawByteString;
   ReadOnly: boolean;
+  Error:    longint;
+  Info:     TStat;
   {$ENDIF}
 begin
   Lock := TMarksLock(-1);
@@ -1136,10 +1138,17 @@ begin
       fpClose(Lock);
       Lock := TMarksLock(-1);
     end
-    else if IsLockPlaceUnusable(fpGetErrno()) then
+    else
     begin
-      Result := mlrUnavailable;
-      Exit;
+      Error := fpGetErrno();
+      // a lock file that is there but may not be opened belongs to another
+      // writer: a lock in another place would not keep that one out
+      if IsLockPlaceUnusable(Error) and
+         not (((Error = ESysEACCES) or (Error = ESysEPERM)) and (fpStat(FileName, Info) = 0)) then
+      begin
+        Result := mlrUnavailable;
+        Exit;
+      end;
     end;
     {$ENDIF}
     Result := mlrBusy;

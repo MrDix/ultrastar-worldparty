@@ -464,7 +464,9 @@ begin
   if fpGetUID() <> 0 then
   begin
     fpChmod(Folder + 'readonly.lock', 0);
-    Check(AcquireMarksLock(LockFile, First) = mlrUnavailable, 'lock: file without permissions');
+    Check(AcquireMarksLock(LockFile, First) = mlrBusy, 'lock: file without permissions');
+    fpChmod(Folder, 0);
+    Check(AcquireMarksLock(LockFile, First) = mlrUnavailable, 'lock: folder without permissions');
     fpChmod(Folder, $16D {octal 555});
     Check(AcquireMarksLock(Path(Folder + 'new.lock'), First) = mlrUnavailable, 'lock: read-only folder');
     fpChmod(Folder, $1ED {octal 755});
