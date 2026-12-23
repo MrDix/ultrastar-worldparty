@@ -368,7 +368,7 @@ begin
             fShowVisualization := false;
             Log.LogStatus('finished switching to background', 'UScreenSing.ParseInput');
           end
-          else
+          else if (Visualization <> nil) then
           begin //Video is currently visible, change to visualization
             Log.LogStatus('decided to switch to visualization', 'UScreenSing.ParseInput');
             fShowVisualization := true;

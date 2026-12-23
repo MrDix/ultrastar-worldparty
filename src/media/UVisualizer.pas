@@ -494,7 +494,7 @@ begin
       {$IFDEF UseConfigInp}
       fPm := TProjectM.Create(fProjectMPath + 'config.inp');
       {$ELSE}
-      Font := TextGL.Fonts[0][0].Font.Filename;
+      Font := TextGL.Fonts[0].Font.Filename;
       fPm := TProjectM.Create(
         meshX, meshY, fps, textureSize, ScreenW, ScreenH,
         fProjectMPath + 'presets', Font.GetDir.ToNative,

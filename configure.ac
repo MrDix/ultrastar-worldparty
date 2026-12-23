@@ -77,13 +77,13 @@ External Libraries:])
 # add projectM option
 AC_ARG_WITH([libprojectM],
     [AS_HELP_STRING([--with-libprojectM],
-      [enable projectM visualization support @<:@default=no@:>@])],
-    [with_libprojectM=$withval], [with_libprojectM="no"])
+      [enable projectM visualization support, needs version 1.x or 2.x @<:@default=check@:>@])],
+    [with_libprojectM=$withval], [with_libprojectM="check"])
 
 AC_ARG_WITH([local-projectM-presets],
     [AS_HELP_STRING([--with-local-projectM-presets],
-      [use the presets from game/visuals/ @<:@default=no@:>@])],
-    [with_local_projectM_presets=$withval], [with_local_projectM_presets="no"])
+      [use the presets from game/visuals/ @<:@default=yes@:>@])],
+    [with_local_projectM_presets=$withval], [with_local_projectM_presets="yes"])
 
 AC_ARG_WITH([webcam],
     [AS_HELP_STRING([--with-webcam],
@@ -303,11 +303,13 @@ AC_MSG_RESULT(@<:@$FFMPEG_VERSION@:>@)
 
 # find projectM version
 libprojectM_PKG="libprojectM >= 0.98"
+if [[ x$with_libprojectM = xcheck ]]; then
+    PKG_CHECK_EXISTS([libprojectM >= 3], [
+        AC_MSG_WARN([libprojectM >= 3 is not supported, the game will not show visualizations])
+        with_libprojectM=no])
+fi
 PKG_HAVE([libprojectM], [$libprojectM_PKG], no)
 PKG_VERSION([libprojectM], [$libprojectM_PKG])
-if [[ "$libprojectM_VERSION_MAJOR" -ge 3 ]] ; then
-    AC_MSG_FAILURE([libprojectM >= 3 is not supported])
-fi
 AC_SUBST_DEFINE(HAVE_PROJECTM, $libprojectM_HAVE)
 AC_SUBST_DEFINE(USE_LOCAL_PROJECTM_PRESETS, $with_local_projectM_presets)
 # get projectM include-dir

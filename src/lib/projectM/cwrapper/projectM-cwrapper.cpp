@@ -135,9 +135,5 @@ void projectM_settings(projectM_ptr pm, Settings* settings)
     COPY_FIELD(settings, pmSettings, aspectCorrection);
     COPY_FIELD(settings, pmSettings, easterEgg);
     COPY_FIELD(settings, pmSettings, shuffleEnabled);
-    
-    #if (PROJECTM_VERSION_INT >= 2000000)
-    COPY_FIELD(settings, pmSettings, softCutRatingsEnabled);
-    #endif
 }
 #endif

@@ -872,6 +872,10 @@ begin
     MediaManager.Remove(VisualInterface);
   end;
 
+  // the game might have been built without projectM
+  if (DefaultVisualization = nil) then
+    Ini.VisualizerOption := integer(voOff);
+
   InterfaceList.Free;
 
   // now that we have all interfaces, we can dump them
