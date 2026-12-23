@@ -63,8 +63,8 @@ everything is in this folder instead.
 
 To take over the settings and scores of a portable folder, start the package
 once, close the game and copy `config.ini`, `Ultrastar.db` and the folders
-`playlists`, `covers`, `screenshots` and `songs` from the old folder to the
-one in the table; they replace the files there. Nothing is copied or deleted
+`playlists`, `covers`, `screenshots`, `feedback` (if present) and `songs` from
+the old folder to the one in the table; they replace the files there. Nothing is copied or deleted
 automatically, and the scores of two folders cannot be merged. Song folders
 in `config.ini` have to exist on the new system. There was no package for
 macOS before; if you built the game there yourself, the old folder is
