@@ -53,7 +53,6 @@ ppaslink.sh
 /game/webs/*
 
 #linux
-*.snap
 *.deb
 /dists/output/
 __pycache__/
