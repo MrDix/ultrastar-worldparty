@@ -130,7 +130,8 @@ jobs:
             https://downloads.freepascal.org/fpc/dist/3.2.2/i386-macosx/fpc-3.2.2.intelarm64-macosx.dmg
           echo "05d4510c8c887e3c68de20272abf62171aa5b2ef1eba6bce25e4c0bc41ba8b7d  fpc.dmg" | shasum -a 256 -c -
           hdiutil attach -nobrowse -mountpoint /tmp/fpc fpc.dmg
-          sudo installer -pkg /tmp/fpc/*.mpkg -target /
+          # the inner package: macOS 26 refuses the old format of the outer one
+          sudo installer -pkg /tmp/fpc/*.mpkg/Contents/Packages/*.pkg -target /
           hdiutil detach /tmp/fpc
           echo /usr/local/bin >> "$GITHUB_PATH"
           for tool in autoconf automake libtool nasm glm; do
