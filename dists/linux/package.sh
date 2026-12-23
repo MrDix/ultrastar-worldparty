@@ -17,10 +17,10 @@ VERSION=${VERSION:-$(cat "$ROOT/VERSION")}
 NAME=WorldParty-linux-$ARCH-$VERSION
 APPDIR=$OUTPUT/$NAME
 
-# Runtime of the AppImage: https://github.com/AppImage/type2-runtime (MIT licence)
+# Runtime of the AppImage: https://github.com/AppImage/type2-runtime (MIT
+# licence; its libraries are listed in appimage-runtime-licenses.txt)
 RUNTIME_VERSION=20251108
 RUNTIME_SHA256_x86_64=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
-RUNTIME_SHA256_aarch64=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
 RUNTIME_SHA256_aarch64=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
 
 # part of every desktop system or tied to its drivers, must not be packaged
@@ -32,7 +32,7 @@ export PKG_CONFIG_PATH=$PREFIX/lib/pkgconfig LD_LIBRARY_PATH=$PREFIX/lib
 LDFLAGS=-L$PREFIX/lib ./configure --prefix=/usr --with-libprojectM --with-webcam
 # relative to the executable, so the packages work everywhere
 make INSTALL_DATADIR=../share/WorldParty
-make check
+REQUIRE_WEBCAM=1 make check
 
 rm -rf "$APPDIR"
 make DESTDIR="$APPDIR" INSTALL_PROGRAM="install -s" install
@@ -54,7 +54,9 @@ done
 strip --strip-unneeded "$LIB/ultrastar-worldparty/libworldparty-webcam.so"
 patchelf --set-rpath '$ORIGIN/../lib' "$APPDIR/usr/bin/WorldParty"
 
-"$ROOT/dists/copy-licenses.sh" "$PREFIX" "$APPDIR/usr/share/doc/ultrastar-worldparty"
+DOC=$APPDIR/usr/share/doc/ultrastar-worldparty
+"$ROOT/dists/copy-licenses.sh" "$PREFIX" "$DOC"
+cp "$ROOT/dists/linux/appimage-runtime-licenses.txt" "$DOC/"
 
 ln -s usr/share/applications/ultrastar-worldparty.desktop "$APPDIR/"
 ln -s usr/share/icons/hicolor/256x256/apps/ultrastar-worldparty.png "$APPDIR/"

@@ -23,7 +23,7 @@ export PKG_CONFIG_PATH=$PREFIX/lib/pkgconfig
 ./autogen.sh
 LDFLAGS=-L$PREFIX/lib ./configure --with-libprojectM --with-webcam
 make
-make check
+REQUIRE_WEBCAM=1 make check
 
 rm -rf "$APP"
 mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Frameworks" "$CONTENTS/Resources"
