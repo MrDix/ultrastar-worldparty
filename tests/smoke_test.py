@@ -128,6 +128,10 @@ def main():
                  "scores in " + folder + ", as this folder is writable. Use a "
                  "package, or make the folder read-only (chmod -R a-w) and do "
                  "not run the test as root.")
+    if options.songs:
+        source = os.path.realpath(options.songs)
+        if os.path.commonpath([source, os.path.realpath(output)]) == source:
+            sys.exit("The output folder must not be in the folder of the song.")
     # nothing is ever deleted there, also not the output of an earlier test
     try:
         os.makedirs(output)

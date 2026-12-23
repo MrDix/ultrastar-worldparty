@@ -48,6 +48,7 @@ Settings → Privacy & Security* (or run `xattr -dr com.apple.quarantine
 /Applications/WorldParty.app`). The system asks for the permission to use
 the microphone while the game starts, as it looks for the available
 microphones; it can be changed later in *Privacy & Security → Microphone*.
+The package for Apple processors has not passed a complete play test yet.
 
 ### Where the files are
 
@@ -64,8 +65,12 @@ everything is in this folder instead.
 To take over the settings and scores of a portable folder, start the package
 once, close the game and copy `config.ini`, `Ultrastar.db` and the folders
 `playlists`, `covers`, `screenshots`, `feedback` (if present) and `songs` from
-the old folder to the one in the table; they replace the files there. Nothing is copied or deleted
-automatically, and the scores of two folders cannot be merged. Song folders
+the old folder to the one in the table; they replace the files there. Nothing
+is copied or deleted automatically, and the scores of two folders cannot be
+merged. Feedback marks in the folder `feedback` (used if a song folder is
+read-only) are found only while the song keeps its path: leave such songs
+where they are and add their folder in the settings. Marks next to a song
+move with it. Do not run an old and a new version at the same time. Song folders
 in `config.ini` have to exist on the new system. There was no package for
 macOS before; if you built the game there yourself, the old folder is
 `~/Library/Application Support/UltraStarDeluxe1.3`, which another karaoke
