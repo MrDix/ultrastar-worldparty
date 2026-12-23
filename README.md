@@ -62,19 +62,24 @@ If the game is started from a folder with all its files that the user can
 write to (portable use, or the `game` folder of the source code),
 everything is in this folder instead.
 
-To take over the settings and scores of a portable folder, start the package
+To take over the settings and scores of an older folder, start the package
 once, close the game and copy `config.ini`, `Ultrastar.db` and the folders
-`playlists`, `covers`, `screenshots`, `feedback` (if present) and `songs` from
-the old folder to the one in the table; they replace the files there. Nothing
-is copied or deleted automatically, and the scores of two folders cannot be
-merged. Feedback marks in the folder `feedback` (used if a song folder is
-read-only) are found only while the song keeps its path: leave such songs
-where they are and add their folder in the settings. Marks next to a song
-move with it. Do not run an old and a new version at the same time. Song folders
-in `config.ini` have to exist on the new system. There was no package for
-macOS before; if you built the game there yourself, the old folder is
-`~/Library/Application Support/UltraStarDeluxe1.3`, which another karaoke
-game may use, too.
+`playlists`, `covers`, `screenshots` and `feedback` (if present) from the old
+folder to the one in the table; they replace the files there. Do not copy the
+songs: leave them where they are and add their folder in the settings, so
+their feedback marks are found, too. Song folders in `config.ini` have to
+exist on the new system.
+
+Nothing is copied or deleted automatically. From then on the two folders are
+separate: scores, settings and marks in the folder `feedback` saved by the
+new version are not seen by an old one, and the other way round, and they
+cannot be merged.
+So do not go back and forth between the two, and do not run them at the same
+time.
+
+There was no package for macOS before; if you built the game there yourself,
+the old folder is `~/Library/Application Support/UltraStarDeluxe1.3`, which
+another karaoke game may use, too.
 
 ### Webcam
 

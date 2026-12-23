@@ -129,9 +129,14 @@ def main():
                  "package, or make the folder read-only (chmod -R a-w) and do "
                  "not run the test as root.")
     if options.songs:
-        source = os.path.realpath(options.songs)
-        if os.path.commonpath([source, os.path.realpath(output)]) == source:
-            sys.exit("The output folder must not be in the folder of the song.")
+        # compared as folders, not as names: volumes can ignore the case
+        parent = os.path.realpath(output)
+        while True:
+            if os.path.exists(parent) and os.path.samefile(parent, options.songs):
+                sys.exit("The output folder must not be in the folder of the song.")
+            if parent == os.path.dirname(parent):
+                break
+            parent = os.path.dirname(parent)
     # nothing is ever deleted there, also not the output of an earlier test
     try:
         os.makedirs(output)
