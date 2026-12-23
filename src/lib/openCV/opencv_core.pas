@@ -11,7 +11,7 @@ uses
   {$IFDEF WIN32}
     Windows, Dialogs;
   {$ELSE}
-    dynlibs;
+    dynlibs, opencv_library;
   {$ENDIF}
 
 var
@@ -125,21 +125,17 @@ var cvChangeSeqBlock: procedure( reader: pointer;direction:integer ); cdecl;
 //var cvCreateSeqBlock: procedure( writer: PCvSeqWriter );cdecl;
 implementation
 
+{$IFDEF MSWINDOWS}
 const
-  {$IF Defined(MSWINDOWS)}
     DLL_CXCORE='cxcore210.dll';
-  {$ELSEIF Defined(DARWIN)}
-    DLL_CXCORE='libopencv_core.dylib';
-  {$ELSEIF Defined(UNIX)}
-    DLL_CXCORE='libopencv_core.so';
-  {$IFEND}
+{$ENDIF}
 
 var
-  DLLHandle: THandle;
+  DLLHandle: {$IFDEF MSWINDOWS}THandle{$ELSE}TLibHandle{$ENDIF};
 
 procedure LoadDLL;
 begin
-  DLLHandle := LoadLibrary(DLL_CXCORE);
+  DLLHandle := {$IFDEF MSWINDOWS}LoadLibrary(DLL_CXCORE){$ELSE}WebcamLibrary(){$ENDIF};
   if DLLHandle >= 32 then
   begin
     @cvCreateImage := GetProcAddress(DLLHandle,'cvCreateImage');

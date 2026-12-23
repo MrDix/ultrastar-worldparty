@@ -1,0 +1,31 @@
+#################################################
+# webcam library (wrapper around OpenCV)
+# @configure_input@
+#################################################
+
+@SET_MAKE@
+
+srcdir = @srcdir@
+top_srcdir = @top_srcdir@
+
+# loaded at runtime (see opencv_library.pas)
+LIBRARY = $(top_srcdir)/game/@WEBCAM_LIB_NAME@
+
+CXX       = @CXX@
+CXXFLAGS += @CXXFLAGS@ -std=c++17 -fPIC -fvisibility=hidden
+CPPFLAGS += @opencv_CFLAGS@
+LDFLAGS  += @WEBCAM_LDFLAGS@
+LIBS      = @opencv_LIBS@
+
+.PHONY: all clean distclean
+
+all: $(LIBRARY)
+
+$(LIBRARY): $(srcdir)/webcam.cpp Makefile
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(srcdir)/webcam.cpp -o $@ $(LDFLAGS) $(LIBS)
+
+clean:
+	rm -f $(LIBRARY)
+
+distclean: clean
+	rm -f Makefile

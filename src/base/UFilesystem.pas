@@ -214,12 +214,14 @@ end;
 
 function TFileSystemImpl.IsCaseSensitive(): boolean;
 begin
-  // Windows and Mac OS X do not have case sensitive file systems
-  {$IF Defined(MSWINDOWS) or Defined(DARWIN)}
+  // On Mac OS X it depends on the volume. The distinction is kept there, names
+  // that differ in case are compared by the file they belong to
+  // (see TPathImpl.Equals).
+  {$IFDEF MSWINDOWS}
     Result := false;
   {$ELSE}
     Result := true;
-  {$IFEND}
+  {$ENDIF}
 end;
 
 function TFileSystemImpl.FileIsAbsolute(const FileName: IPath): boolean;
@@ -648,7 +650,11 @@ end;
 
 function TFileSystemImpl.ExcludeTrailingPathDelimiter(const FileName: IPath): IPath;
 begin
-  Result := Path(SysUtils.ExcludeTrailingPathDelimiter(FileName.ToNative()));
+  // the root folder consists of the delimiter only
+  if (FileName.ToNative() = PathDelim) then
+    Result := FileName
+  else
+    Result := Path(SysUtils.ExcludeTrailingPathDelimiter(FileName.ToNative()));
 end;
 
 function TFileSystemImpl.FindFirst(const FilePattern: IPath; Attr: integer; var F: TSytemSearchRec): integer;

@@ -39,9 +39,9 @@ uses
 type
   TPlatformLinux = class(TPlatform)
     private
-      UseLocalDirs: boolean;
+      UseLocalDirs: boolean; //< resources are in the folder of the executable
+      UseLocalData: boolean; //< config, scores, etc. are stored there, too
 
-      procedure RestartApplication;
       procedure DetectLocalExecution();
       function GetHomeDir(): IPath;
     public
@@ -55,11 +55,8 @@ type
 implementation
 
 uses
-  UCommandLine,
   BaseUnix,
-  pwd,
-  SysUtils,
-  ULog;
+  SysUtils;
 
 const
   {$I paths.inc}
@@ -68,12 +65,6 @@ procedure TPlatformLinux.Init;
 begin
   inherited Init();
   DetectLocalExecution();
-end;
-
-procedure TPlatformLinux.RestartApplication;
-begin
-  fpSystem(ParamStr(0) + ' &');
-  Halt;
 end;
 
 {**
@@ -86,6 +77,10 @@ end;
  *   which name is stored in the INSTALL_DATADIR constant in paths.inc.
  *
  * Sets UseLocalDirs to true if the game is executed locally, false otherwise.
+ *
+ * UseLocalData is true if the game is executed locally from a folder the user
+ * can write to. If the folder is read-only (e.g. unpacked by another user or
+ * mounted as image) config, scores, etc. go to the home directory.
  *}
 procedure TPlatformLinux.DetectLocalExecution();
 var
@@ -96,11 +91,12 @@ begin
   LocalDir := GetExecutionDir();
   LanguageDir := LocalDir.Append('languages');
   UseLocalDirs := LanguageDir.IsDirectory;
+  UseLocalData := UseLocalDirs and (fpAccess(LocalDir.ToNative(), W_OK) = 0);
 end;
 
 function TPlatformLinux.GetLogPath: IPath;
 begin
-  if UseLocalDirs then
+  if UseLocalData then
     Result := GetExecutionDir()
   else
     Result := GetGameUserPath().Append('logs', pdAppend);
@@ -114,12 +110,17 @@ begin
   if UseLocalDirs then
     Result := GetExecutionDir()
   else
+  begin
     Result := Path(INSTALL_DATADIR, pdAppend);
+    // relocatable packages use a path relative to the executable
+    if not Result.IsAbsolute then
+      Result := GetExecutionDir().Append(Result);
+  end;
 end;
 
 function TPlatformLinux.GetGameUserPath: IPath;
 begin
-  if UseLocalDirs then
+  if UseLocalData then
     Result := GetExecutionDir()
   else
     Result := GetHomeDir().Append('.ultrastar-worldparty', pdAppend);

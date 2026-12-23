@@ -3,35 +3,37 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>English</string>
+	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>UltraStarDeluxeWorldParty</string>
+	<string>UltraStar WorldParty</string>
 	<key>CFBundleExecutable</key>
 	<string>WorldParty</string>
-	<key>CFBundleGetInfoString</key>
-	<string>UltraStar WorldParty, a karaoke game</string>
 	<key>CFBundleIconFile</key>
 	<string>WorldParty.icns</string>
 	<key>CFBundleIdentifier</key>
-	<string>ultrastar-es.org</string>
+	<string>org.ultrastar-es.worldparty</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>UltraStarDeluxeWorldParty</string>
+	<string>WorldParty</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>18.11</string>
-	<key>CFBundleSignature</key>
-	<string>USDXWP</string>
+	<string>@VERSION@</string>
 	<key>CFBundleVersion</key>
-	<string>18.11</string>
-	<key>NSAppleScriptEnabled</key>
-	<false/>
+	<string>@VERSION@</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.music-games</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>@MINIMUM_SYSTEM@</string>
+	<key>NSCameraUsageDescription</key>
+	<string>The picture of the webcam can be shown while singing.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
 	<key>NSHumanReadableCopyright</key>
-	<string>LGPL</string>
-	<key>NSMainNibFile</key>
-	<string>SDLMain</string>
+	<string>GNU General Public License, version 3 or later</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>The microphones are used to score your singing.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

@@ -217,13 +217,14 @@ UVideo                       in 'media\UVideo.pas',
   {$ENDIF}
 
 
+{$IFDEF UseBASS}
   BASS                       in 'lib\bass\bass.pas',
   BASS_FX                    in 'lib\bass_fx\bass_fx.pas',
   UAudioCore_Bass            in 'media\UAudioCore_Bass.pas',
   UAudioInput_Bass           in 'media\UAudioInput_Bass.pas',
   UAudioPlayback_Bass        in 'media\UAudioPlayback_Bass.pas',
+{$ENDIF}
 
-  
   UAudioInput_SDL            in 'media\UAudioInput_SDL.pas',
   UAudioPlayback_SDL         in 'media\UAudioPlayback_SDL.pas',
   UAudioDecoder_FFmpeg       in 'media\UAudioDecoder_FFmpeg.pas',
@@ -271,6 +272,9 @@ UVideo                       in 'media\UVideo.pas',
   UWebSDK                    in 'webSDK\UWebSDK.pas',
   //curlobj                  in 'webSDK\cURL\src\curlobj.pas',
 
+  {$IFNDEF MSWINDOWS}
+  opencv_library             in 'lib\openCV\opencv_library.pas',
+  {$ENDIF}
   opencv_highgui             in 'lib\openCV\opencv_highgui.pas',
   opencv_core                in 'lib\openCV\opencv_core.pas',
   opencv_imgproc             in 'lib\openCV\opencv_imgproc.pas',

@@ -84,7 +84,7 @@ begin
   // Construct full paths for font files
   data := _projectM_create2(gx, gy, fps, texsize, width, height,
             PChar(presetsDir),
-            PChar(IncludeTrailingPathDelimiter(fontsDir) + titleFont,
+            PChar(IncludeTrailingPathDelimiter(fontsDir) + titleFont),
             PChar(IncludeTrailingPathDelimiter(fontsDir) + menuFont));
             
   if data = nil then

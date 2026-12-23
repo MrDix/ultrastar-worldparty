@@ -11,7 +11,7 @@ uses
   {$IFDEF WIN32}
     Windows, Dialogs;
   {$ELSE}
-    dynlibs;
+    dynlibs, opencv_library;
   {$ENDIF}
 
 ///****************************************************************************************\
@@ -320,21 +320,17 @@ var cvContourArea: function(contour: pCvArr; slice: CvSlice {= CV_DEFAULT(CV_WHO
 var cvCheckContourConvexity: function(contour: PCvArr):integer;cdecl;
 implementation
 
+{$IFDEF MSWINDOWS}
 const
-  {$IF Defined(MSWINDOWS)}
     DLL_CV='cv210.dll';
-  {$ELSEIF Defined(DARWIN)}
-    DLL_CV='libopencv_imgproc.dylib';
-  {$ELSEIF Defined(UNIX)}
-    DLL_CV='libopencv_imgproc.so';
-  {$IFEND}
+{$ENDIF}
 
 var
-  DLLHandle: THandle;
+  DLLHandle: {$IFDEF MSWINDOWS}THandle{$ELSE}TLibHandle{$ENDIF};
 
 procedure LoadDLL;
 begin
-  DLLHandle := LoadLibrary(DLL_CV);
+  DLLHandle := {$IFDEF MSWINDOWS}LoadLibrary(DLL_CV){$ELSE}WebcamLibrary(){$ENDIF};
   if DLLHandle >= 32 then
   begin
     //@cvPyrMeanShiftFiltering := GetProcAddress(DLLHandle,'cvPyrMeanShiftFiltering');

@@ -349,10 +349,29 @@ end;
  * using SSE's CVTSD2SI instruction). So SSE FPEs must be turned off in any case
  * to make USDX portable.
  *
+ * On x86 a new thread takes over the mask that was set last. On all other CPUs
+ * FPC enables the FPEs again in every thread, also in a thread of a library as
+ * soon as it calls Pascal code, e.g. the audio callback. The CPUs of Apple
+ * really raise them (reported as access violation), other ARM CPUs do not.
+ *
  * Summary:
- * Call this function on initialization to make sure FPEs are turned off.
+ * Call this function on initialization to make sure FPEs are turned off, also
+ * in the threads that are started afterwards.
  * It will solve a lot of errors with FPEs in external libs.
  *)
+{$IFDEF UNIX}
+var
+  PreviousThreadInitProc: procedure;
+
+procedure ThreadInitProc();
+begin
+  if (Assigned(PreviousThreadInitProc)) then
+    PreviousThreadInitProc();
+  SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide,
+                    exOverflow, exUnderflow, exPrecision]);
+end;
+{$ENDIF}
+
 procedure DisableFloatingPointExceptions();
 begin
   (*
@@ -372,6 +391,15 @@ begin
   // other libs which rely on the standard FPU behaviour (no div-by-zero FPE anymore).
   SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide,
                     exOverflow, exUnderflow, exPrecision]);
+  {$IFDEF UNIX}
+  // the only hook of the RTL that is called in every new thread after it has
+  // enabled the FPEs
+  if (@widestringmanager.ThreadInitProc <> @ThreadInitProc) then
+  begin
+    PreviousThreadInitProc := widestringmanager.ThreadInitProc;
+    widestringmanager.ThreadInitProc := @ThreadInitProc;
+  end;
+  {$ENDIF}
 end;
 
 {$IFNDEF MSWINDOWS}
@@ -414,7 +442,8 @@ var
  *)
 procedure _ConsoleWriteLn(const aString: string); {$IFDEF HasInline}inline;{$ENDIF}
 begin
-  Log.LogConsole(aString);
+  if (Log <> nil) then
+    Log.LogConsole(aString);
   {$IFDEF MSWINDOWS}
   // sanity check to avoid crashes with writeln()
   if IsConsole and HasConsole then
@@ -516,9 +545,8 @@ begin
 end;
 
 procedure ShowMessage(const msg: String; msgType: TMessageType);
-{$IFDEF MSWINDOWS}
-var Flags: cardinal;
-{$ENDIF}
+var
+  Flags: cardinal;
 begin
 {$IF Defined(MSWINDOWS)}
   case msgType of
@@ -529,6 +557,14 @@ begin
   MessageBox(0, PChar(msg), PChar(USWPVersionStr()), Flags);
 {$ELSE}
   ConsoleWriteln(msg);
+  // the console is not visible if the game is started from the desktop.
+  // SDL does not need to be initialized for a message box.
+  case msgType of
+    mtInfo:  Flags := SDL_MESSAGEBOX_INFORMATION;
+    mtError: Flags := SDL_MESSAGEBOX_ERROR;
+    else     Flags := SDL_MESSAGEBOX_WARNING;
+  end;
+  SDL_ShowSimpleMessageBox(Flags, PAnsiChar(USWPVersionStr()), PAnsiChar(msg), nil);
 {$IFEND}
 end;
 

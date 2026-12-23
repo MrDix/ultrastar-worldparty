@@ -77,8 +77,18 @@ External Libraries:])
 # add projectM option
 AC_ARG_WITH([libprojectM],
     [AS_HELP_STRING([--with-libprojectM],
-      [enable projectM visualization support @<:@default=no@:>@])],
-    [with_libprojectM=$withval], [with_libprojectM="no"])
+      [enable projectM visualization support, needs version 1.x or 2.x @<:@default=check@:>@])],
+    [with_libprojectM=$withval], [with_libprojectM="check"])
+
+AC_ARG_WITH([local-projectM-presets],
+    [AS_HELP_STRING([--with-local-projectM-presets],
+      [use the presets from game/visuals/ @<:@default=yes@:>@])],
+    [with_local_projectM_presets=$withval], [with_local_projectM_presets="yes"])
+
+AC_ARG_WITH([webcam],
+    [AS_HELP_STRING([--with-webcam],
+      [build the library for webcam support, needs OpenCV @<:@default=check@:>@])],
+    [with_webcam=$withval], [with_webcam="check"])
 
 # print misc options header
 AC_ARG_WITH([cfg-dummy2], [
@@ -103,28 +113,6 @@ AC_ARG_ENABLE(debug,
     [Enable debug build @<:@default=no@:>@])],
   [test $enableval = "yes" && ENABLE_DEBUG="yes"], [])
 AC_SUBST(ENABLE_DEBUG)
-
-# OSX Packaging
-AC_ARG_ENABLE(osx-fink, [AS_HELP_STRING([--enable-osx-fink], [Enable fink packaging for OSX])])
-AC_ARG_ENABLE(osx-brew, [AS_HELP_STRING([--enable-osx-brew], [Enable homebrew packaging for OSX])])
-
-if [[ x$enable_osx_fink != x -a x$enable_osx_brew != x ]]; then
-    AC_MSG_ERROR([
-!!! You can't use --enable-osx-fink with --enable-osx-brew at the same time
-])
-fi
-
-# Default (homebrew)
-USE_OSX_PACKAGING="brew"
-USE_OSX_PACKAGING_LIBDIR="/usr/local/lib"
-
-if [[ x$enable_osx_fink != x ]]; then
-    USE_OSX_PACKAGING="fink"
-    USE_OSX_PACKAGING_LIBDIR="/sw/lib"
-fi
-
-AC_SUBST(USE_OSX_PACKAGING, $USE_OSX_PACKAGING)
-AC_SUBST(USE_OSX_PACKAGING_LIBDIR, $USE_OSX_PACKAGING_LIBDIR)
 
 # -----------------------------------------
 # check for compilers
@@ -184,33 +172,25 @@ PKG_HAVE([freetype], [freetype2], yes)
 # find sqlite3
 PKG_HAVE([sqlite3], [sqlite3], yes)
 
-# find lua 5.3, 5.2 or 5.11
+# find lua 5.4, 5.3, 5.2 or 5.1
 # (K)Ubuntu uses lua5.2.pc and lua5.1.pc,
 # Mac OS X and other linux distributions use lua.pc
 # Archlinux aur package for 5.3 use lua5.3.pc in order
 # to make it work alongside the 5.2 version.
-PKG_HAVE([lua], [lua5.3], check)
-lua_LIB_NAME="lua5.3"
-if [[ x$lua_HAVE = xyes ]]; then
-	PKG_VERSION([lua], [lua5.3])
-else
-	PKG_HAVE([lua], [lua5.2], check)
-	lua_LIB_NAME="lua5.2"
-	if [[ x$lua_HAVE = xyes ]]; then
-		PKG_VERSION([lua], [lua5.2])
-	else
-		PKG_HAVE([lua], [lua5.1], check)
-		lua_LIB_NAME="lua5.1"
-		if [[ x$lua_HAVE = xyes ]]; then
-			PKG_VERSION([lua], [lua5.1])
-		else
+for i in 5.4 5.3 5.2 5.1 ; do
+    PKG_HAVE([lua], [lua$i], check)
+    if [[ x$lua_HAVE = xyes ]]; then
+        lua_LIB_NAME="lua$i"
+        PKG_VERSION([lua], [lua$i])
+        break
+    fi
+done
+
+if [[ x$lua_HAVE != xyes ]]; then
     PKG_HAVE([lua], [lua >= 5.1], yes)
     lua_LIB_NAME="lua"
-			PKG_VERSION([lua], [lua])
-		fi
-	fi
+    PKG_VERSION([lua], [lua])
 fi
-AC_SUBST(lua_LIB_NAME)
 
 AC_MSG_CHECKING([size of lua_Integer])
 PKG_VALUE([lua],[CFLAGS],[cflags],[$lua_LIB_NAME],[C compiler flags for Lua])
@@ -220,6 +200,21 @@ AC_COMPUTE_INT([LUA_INTEGER_BITS],[(long)sizeof(lua_Integer)*8],[#include <lua.h
 CFLAGS="$old_CFLAGS"
 AC_SUBST(LUA_INTEGER_BITS)
 AC_MSG_RESULT([$LUA_INTEGER_BITS bits])
+# the name of the library can differ from the name of the .pc file
+lua_lib_candidates=
+for i in $lua_LIBS ; do
+    case "$i" in
+    -l*) lua_lib_candidates="$lua_lib_candidates ${i#-l}"
+    esac
+done
+old_LIBS=$LIBS
+AC_SEARCH_LIBS([luaL_newstate], [$lua_lib_candidates], [lua_LIB_NAME=${ac_cv_search_luaL_newstate#-l}], [], [$lua_LIBS])
+LIBS=$old_LIBS
+AC_SUBST(lua_LIB_NAME)
+# the compiler for macOS does not link libraries by the name in "external"
+if test x$FPC_PLATFORM = xdarwin; then
+    LIBS="$LIBS -l$lua_LIB_NAME"
+fi
 
 # find FFMpeg
 # Note: do not use the min/max version parameters with ffmpeg
@@ -229,25 +224,8 @@ AC_MSG_RESULT([$LUA_INTEGER_BITS bits])
 #   A check for version >=52.0.0 will return version 0d.51.1.2
 #   although it is lower because pkg-config is confused by the 0d.
 # Use [mylib]_VERSION_INT for version-checking instead
-PKG_HAVE([libavcodec], [libavcodec], check)
-# The following finds libavcodec.pc in its new location on Mac OS X.
-# It only takes the last from the list, assuming that this is the latest
-# version.
-if [[ x$libavcodec_HAVE = xno -a x$FPC_PLATFORM = xdarwin ]]; then
-    if [[ x$enable_osx_fink != x ]]; then
-        PKG_CONFIG_PATH=`find /sw/lib -name libavcodec.pc | tail -n 1 | xargs dirname`:$PKG_CONFIG_PATH
-    elif [[ x$enable_osx_brew != x ]]; then
-        PKG_CONFIG_PATH=`find /usr/local/opt/ffmpeg*/lib /usr/local/lib -name libavcodec.pc | tail -n 1 | xargs dirname`:$PKG_CONFIG_PATH
-    else
-        PKG_CONFIG_PATH=`find $FPCDIR/lib/ffmpeg* -name libavcodec.pc | tail -n 1 | xargs dirname`:$PKG_CONFIG_PATH
-    fi
-    export PKG_CONFIG_PATH
-    PKG_HAVE([libavcodec], [libavcodec], yes)
-fi
+PKG_HAVE([libavcodec], [libavcodec], yes)
 PKG_VERSION([libavcodec], [libavcodec])
-AC_CHECK_LIB([avcodec], [avcodec_decode_audio], [HAVE_AVCODEC_DECODE_AUDIO="yes"])
-AC_CHECK_LIB([avcodec], [avcodec_decode_audio2], [HAVE_AVCODEC_DECODE_AUDIO2="yes"])
-AC_CHECK_LIB([avcodec], [img_convert], [HAVE_IMG_CONVERT="yes"])
 PKG_HAVE([libavformat], [libavformat], yes)
 PKG_VERSION([libavformat], [libavformat])
 PKG_HAVE([libavutil], [libavutil], yes)
@@ -260,65 +238,31 @@ fi
 AC_SUBST_DEFINE(HAVE_FFMPEG, $ffmpeg_HAVE)
 
 # find FFMpeg's swscale lib (just if FFMpeg is compiled in GPL mode)
-PKG_HAVE([libswscale], [libswscale], no)
+PKG_HAVE([libswscale], [libswscale], yes)
 PKG_VERSION([libswscale], [libswscale])
 AC_SUBST_DEFINE(HAVE_SWSCALE, $libswscale_HAVE)
 
-PKG_HAVE([libswresample], [libswresample], no)
+PKG_HAVE([libswresample], [libswresample], yes)
 PKG_VERSION([libswresample], [libswresample])
 AC_SUBST_DEFINE(HAVE_SWRESAMPLE, $libswresample_HAVE)
 
 # map avutil library version to ffmpeg version
 AC_MSG_CHECKING([version of ffmpeg])
 # the order is ([avutil], [avcodec], [avformat], [swscale], [swresample])
-if   FFMPEG_LIBS_COMPATIBLE([56014100], [58018100], [58012100], [5001100], [3001100]); then
-    FFMPEG_VERSION="4.0"
-elif FFMPEG_LIBS_COMPATIBLE([55078100], [57107100], [57083100], [4008100], [2009100]); then
-    FFMPEG_VERSION="3.4"
-elif FFMPEG_LIBS_COMPATIBLE([55034100], [57064100,57093100], [57056100], [4002100], [2003100]); then
-    FFMPEG_VERSION="3.2" # and 3.3
-elif FFMPEG_LIBS_COMPATIBLE([55027100,55028100], [57048101], [57040101], [4001100], [2001100]); then
-    FFMPEG_VERSION="3.1"
-elif FFMPEG_LIBS_COMPATIBLE([55017103,55018100], [57024102,57037100], [57025100], [4000100], [2000101]); then
-    FFMPEG_VERSION="3.0"
-elif FFMPEG_LIBS_COMPATIBLE([54030100], [56060100], [56040101], [3001101], [1002101]); then
-    FFMPEG_VERSION="2.8"
-elif test $libavutil_VERSION_INT -le 54030100 -a $libavutil_VERSION_INT -ge 54027100; then
-    FFMPEG_VERSION="2.7"
-elif test $libavutil_VERSION_INT -eq 54020100; then
-    FFMPEG_VERSION="2.6"
-elif test $libavutil_VERSION_INT -eq 54015100; then
-    FFMPEG_VERSION="2.5"
-elif test $libavutil_VERSION_INT -eq 54007100; then
-    FFMPEG_VERSION="2.4"
-elif test $libavutil_VERSION_INT -eq 52066100; then
-    FFMPEG_VERSION="2.2"
-elif test $libavutil_VERSION_INT -le 52048101 -a $libavutil_VERSION_INT -ge 52048100; then
-    FFMPEG_VERSION="2.1"
-elif test $libavutil_VERSION_INT -le 52038100 -a $libavutil_VERSION_INT -ge 52038000; then
-    FFMPEG_VERSION="2.0"
-elif test $libavutil_VERSION_INT -le 52018100 -a $libavutil_VERSION_INT -ge 52018000; then
-    FFMPEG_VERSION="1.2"
-elif test $libavutil_VERSION_INT -le 52013100 -a $libavutil_VERSION_INT -ge 52013000; then
-    FFMPEG_VERSION="1.1"
-elif test $libavutil_VERSION_INT -le 51073101 -a $libavutil_VERSION_INT -ge 51073000; then
-    FFMPEG_VERSION="1.0"
-elif test $libavutil_VERSION_INT -le 51054100 -a $libavutil_VERSION_INT -ge 51054000; then
-    FFMPEG_VERSION="0.11"
-elif test $libavutil_VERSION_INT -le 51035100 -a $libavutil_VERSION_INT -ge 51034101; then
-    FFMPEG_VERSION="0.10"
-elif test $libavutil_VERSION_INT -eq 51032000; then
-    FFMPEG_VERSION="0.9"
-elif test $libavutil_VERSION_INT -le 51022002 -a $libavutil_VERSION_INT -ge 51009001; then
-    FFMPEG_VERSION="0.8"
-elif test $libavutil_VERSION_INT -eq 50043000; then
-    FFMPEG_VERSION="0.7"
-elif test $libavutil_VERSION_INT -le 50024000 -a $libavutil_VERSION_INT -ge 49000001; then
-    FFMPEG_VERSION="0"
+# (4.x is used by the Windows version only, the code for it needs functions
+# that are deprecated since years)
+if   FFMPEG_LIBS_COMPATIBLE([60008100], [62011100], [62003100], [9001100], [6001100]); then
+    FFMPEG_VERSION="8.0"
+elif FFMPEG_LIBS_COMPATIBLE([59008100], [61003100], [61001100], [8001100], [5001100]); then
+    FFMPEG_VERSION="7.0"
+elif FFMPEG_LIBS_COMPATIBLE([58002100], [60003100], [60003100], [7001100], [4010100]); then
+    FFMPEG_VERSION="6.0"
+elif FFMPEG_LIBS_COMPATIBLE([57017100], [59018100], [59016100], [6004100], [4003100]); then
+    FFMPEG_VERSION="5.0"
 else
     AC_MSG_ERROR([
 
-Unsupported ffmpeg version, most recent version supported is 3.3.
+Unsupported ffmpeg version. The supported versions are 5.0 up to 8.x.
 ])
 fi
 AX_EXTRACT_VERSION(FFMPEG, $FFMPEG_VERSION)
@@ -327,9 +271,15 @@ AC_MSG_RESULT(@<:@$FFMPEG_VERSION@:>@)
 
 # find projectM version
 libprojectM_PKG="libprojectM >= 0.98"
+if [[ x$with_libprojectM = xcheck ]]; then
+    PKG_CHECK_EXISTS([libprojectM >= 3], [
+        AC_MSG_WARN([libprojectM >= 3 is not supported, the game will not show visualizations])
+        with_libprojectM=no])
+fi
 PKG_HAVE([libprojectM], [$libprojectM_PKG], no)
 PKG_VERSION([libprojectM], [$libprojectM_PKG])
 AC_SUBST_DEFINE(HAVE_PROJECTM, $libprojectM_HAVE)
+AC_SUBST_DEFINE(USE_LOCAL_PROJECTM_PRESETS, $with_local_projectM_presets)
 # get projectM include-dir
 PKG_VALUE([libprojectM], [INCLUDEDIR], [variable=includedir], [$libprojectM_PKG],
           [C-Header include-dir (e.g. /usr/include)])
@@ -352,15 +302,62 @@ if [[ "$libprojectM_VERSION_MAJOR" -ge 1 ]]; then
     if test x$ac_cv_prog_ppc_copy_dt_needed_entries = xyes ; then
         PFLAGS_EXTRA="$PFLAGS_EXTRA -k\"--copy-dt-needed-entries\""
     fi
+    # the linker of macOS wants to know the C++ library
+    if test x$FPC_PLATFORM = xdarwin; then
+        LIBS="$LIBS -lc++"
+    fi
     AC_LANG_POP([C++])
 else
     libprojectM_USE_CWRAPPER=no
 fi
 AC_SUBST(USE_PROJECTM_CWRAPPER, $libprojectM_USE_CWRAPPER)
 
+# find OpenCV (for the webcam library)
+webcam_HAVE=no
+if [[ x$with_webcam != xno ]]; then
+    for i in opencv5 opencv4 opencv ; do
+        AC_MSG_CHECKING([for $i])
+        opencv_HAVE=no
+        PKG_CHECK_EXISTS([$i], [opencv_HAVE=yes])
+        AC_MSG_RESULT([$opencv_HAVE])
+        if [[ x$opencv_HAVE = xyes ]]; then
+            opencv_CFLAGS=`$PKG_CONFIG --cflags $i`
+            # static libraries (used for packages) need the private libraries, too
+            opencv_LIBDIR=`$PKG_CONFIG --variable=libdir $i`
+            if test -f "$opencv_LIBDIR/libopencv_core.a" -a ! -f "$opencv_LIBDIR/libopencv_core.so" -a ! -f "$opencv_LIBDIR/libopencv_core.dylib"; then
+                opencv_LIBS=`$PKG_CONFIG --static --libs $i`
+            else
+                opencv_LIBS="-L$opencv_LIBDIR -lopencv_videoio -lopencv_imgproc -lopencv_core"
+            fi
+            webcam_HAVE=yes
+            break
+        fi
+    done
+    if [[ x$webcam_HAVE = xyes ]]; then
+        AC_PROG_CXX
+    elif [[ x$with_webcam = xyes ]]; then
+        AC_MSG_ERROR([OpenCV was not found, it is needed for --with-webcam])
+    else
+        AC_MSG_WARN([OpenCV was not found, the game will not support webcams])
+    fi
+fi
+if test x$FPC_PLATFORM = xdarwin; then
+    WEBCAM_LIB_NAME="libworldparty-webcam.dylib"
+    WEBCAM_LDFLAGS="-dynamiclib -install_name @rpath/$WEBCAM_LIB_NAME"
+else
+    WEBCAM_LIB_NAME="libworldparty-webcam.so"
+    WEBCAM_LDFLAGS="-shared -Wl,--no-undefined -Wl,--exclude-libs,ALL"
+fi
+AC_SUBST(opencv_CFLAGS)
+AC_SUBST(opencv_LIBS)
+AC_SUBST(WEBCAM_LIB_NAME)
+AC_SUBST(WEBCAM_LDFLAGS)
+AC_SUBST(USE_WEBCAM, $webcam_HAVE)
+
 # determine linker-flags
 if test x$FPC_PLATFORM = xdarwin; then
-  LDFLAGS="-macosx_version_min 10.4 -undefined dynamic_lookup -headerpad_max_install_names -L/usr/X11/lib"
+  # the executable of the application bundle finds its libraries there
+  LDFLAGS="-headerpad_max_install_names -rpath @executable_path/../Frameworks $LDFLAGS"
 fi
 #LIBS=
 AC_SUBST(LDFLAGS)
@@ -376,6 +373,9 @@ AC_CONFIG_FILES([src/config-$FPC_PLATFORM.inc:src/config.inc.in])
 if [[ x$libprojectM_USE_CWRAPPER = xyes ]]; then
     AC_CONFIG_FILES([src/lib/projectM/cwrapper/Makefile])
 fi
+if [[ x$webcam_HAVE = xyes ]]; then
+    AC_CONFIG_FILES([src/lib/openCV/wrapper/Makefile])
+fi
 AC_OUTPUT
 
 # -----------------------------------------
@@ -389,6 +389,7 @@ AC_MSG_NOTICE([
 !!!
 !!! Type "make" to compile and
 !!!      "make install" to install it afterwards.
+!!! The game can be started from the "game" folder without installing it.
 !!!
 !!! For further information on $PACKAGE_NAME visit:
 !!!   $PACKAGE_WEBSITE
@@ -400,9 +401,6 @@ AC_MSG_NOTICE([
 
 if test x$FPC_PLATFORM = xdarwin; then
     AC_MSG_NOTICE([
-!!! Special target for OSX are:
-!!! "make macosx-standalone-app" to create a standalone .app
-!!! "make macosx-dmg" to create a dmg archive with standalone .app
-!!! Selected packaging: $USE_OSX_PACKAGING with libdir $USE_OSX_PACKAGING_LIBDIR
+!!! See dists/macos/package.sh for building an application bundle.
                    ])
 fi

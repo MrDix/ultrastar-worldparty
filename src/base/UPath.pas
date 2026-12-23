@@ -386,6 +386,9 @@ function PATH_NONE(): IPath;
 implementation
 
 uses
+  {$IFDEF UNIX}
+  BaseUnix,
+  {$ENDIF}
   RTLConsts,
   UTextEncoding,
   UFilesystem;
@@ -810,11 +813,21 @@ begin
   Result := Append(Path(Child), DelimOption);
 end;
 
+{$IFDEF UNIX}
+{ True if both names belong to the same existing file or folder }
+function IsSameFile(const NameA, NameB: IPath): boolean;
+var
+  InfoA, InfoB: BaseUnix.Stat;
+begin
+  Result := (fpStat(NameA.ToNative(), InfoA) = 0) and
+            (fpStat(NameB.ToNative(), InfoB) = 0) and
+            (InfoA.st_dev = InfoB.st_dev) and (InfoA.st_ino = InfoB.st_ino);
+end;
+{$ENDIF}
+
 function TPathImpl.Equals(const Other: IPath; IgnoreCase: boolean): boolean;
-{$IFNDEF UNIX}
 var
   SelfPath, OtherPath: UTF8String;
-{$ENDIF}
 begin
 {$IFDEF UNIX}
   (*
@@ -824,7 +837,13 @@ begin
     files might not be normalized. However, the previous code (see below in
     ELSE ifdef) doesn't handle that either. So it should be fine.
   *)
-  Result := CompareStr(Self.ToNative(), Other.ToNative()) = 0;
+  SelfPath := Self.RemovePathDelim().ToUTF8();
+  OtherPath := Other.RemovePathDelim().ToUTF8();
+  Result := (CompareStr(SelfPath, OtherPath) = 0);
+  // Some volumes ignore the case (most of Mac OS X, but not all). Names that
+  // only differ in case are equal if they lead to the same file.
+  if (not Result) and (UTF8CompareText(SelfPath, OtherPath) = 0) then
+    Result := IgnoreCase or IsSameFile(Self, Other);
 {$ELSE}
   SelfPath := Self.GetAbsolutePath().RemovePathDelim().ToUTF8();
   OtherPath := Other.GetAbsolutePath().RemovePathDelim().ToUTF8();
@@ -869,7 +888,8 @@ begin
 
     // check if ParentPath is a substring of SelfPath
     if (FileSystem.IsCaseSensitive()) then
-      Result := (StrLComp(PAnsiChar(SelfPath), PAnsiChar(ParentPath), Length(ParentPath)) = 0)
+      Result := (SelfPath[Length(ParentPath)] = PathDelim) and
+                Path(Copy(SelfPath, 1, Length(ParentPath))).Equals(Path(ParentPath))
     else
       Result := (StrLIComp(PAnsiChar(SelfPath), PAnsiChar(ParentPath), Length(ParentPath)) = 0)
   end;
@@ -943,7 +963,7 @@ begin
   begin
     SearchInfo := FileIter.Next();
     PathFound := SearchInfo.Name;
-    if (CompareText(LocalName.ToUTF8, PathFound.ToUTF8) = 0) then
+    if (UTF8CompareText(LocalName.ToUTF8, PathFound.ToUTF8) = 0) then
     begin
       if (AdjustedParent <> nil) then
         Result := AdjustedParent.Append(PathFound)
@@ -1013,22 +1033,13 @@ end;
 
 function TPathImpl.Exists(): boolean;
 begin
-  // note the different specifications of FileExists() on Win32 <> Unix
-  {$IFDEF MSWINDOWS}
+  // Note: FileExists() returns false for directories on all platforms
   Result := IsFile() or IsDirectory();
-  {$ELSE}
-  Result := FileSystem.FileExists(Self);
-  {$ENDIF}
 end;
 
 function TPathImpl.IsFile(): boolean;
 begin
-  // note the different specifications of FileExists() on Win32 <> Unix
-  {$IFDEF MSWINDOWS}
-  Result:= FileSystem.FileExists(Self);
-  {$ELSE}
-  Result := Exists() and not IsDirectory();
-  {$ENDIF}
+  Result := FileSystem.FileExists(Self);
 end;
 
 function TPathImpl.IsDirectory(): boolean;

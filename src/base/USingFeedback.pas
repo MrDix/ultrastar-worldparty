@@ -214,6 +214,25 @@ const
 
 function SingFeedback(): TSingFeedback;
 
+type
+  TMarksLock = THandle;
+  TMarksLockResult = (mlrLocked, mlrBusy, mlrUnavailable);
+
+{ Takes the lock that all game instances use before they read the
+  revisions and write the marks of a song (in both folders): the file
+  LockFile, opened exclusively with read access; on Windows it is deleted
+  when it is closed if it can be (a lock file that cannot be deleted is
+  held without).
+  Waits up to MARKS_LOCK_TIMEOUT while another writer holds it (mlrBusy if
+  it is still held then, or if the lock cannot be taken for another
+  reason); mlrUnavailable if there is no lock file and none can be created
+  (e.g. the folder is not writable). }
+function AcquireMarksLock(const LockFile: IPath; out Lock: TMarksLock): TMarksLockResult;
+procedure ReleaseMarksLock(Lock: TMarksLock);
+{$IFNDEF MSWINDOWS}
+function FlockErrorResult(Error: longint; ReadOnly: boolean): TMarksLockResult;
+{$ENDIF}
+
 { End beat (exclusive) of the line: the latest end of its notes, which may
   overlap. -1 for a line without notes. }
 function LineEndBeat(const Line: TLine): integer;
@@ -223,6 +242,9 @@ implementation
 uses
   {$IFDEF MSWINDOWS}
   Windows,
+  {$ELSE}
+  BaseUnix,
+  Unix,
   {$ENDIF}
   Classes,
   Math,
@@ -995,15 +1017,9 @@ begin
         'TSingFeedback.WriteMarksFile');
 end;
 
-type
-  TMarksLock = THandle;
-
 const
   MARKS_LOCK_TIMEOUT = 1000; // milliseconds to wait for another writer
   MARKS_LOCK_RETRY = 50;
-
-type
-  TMarksLockResult = (mlrLocked, mlrBusy, mlrUnavailable);
 
 {$IFDEF MSWINDOWS}
 { True if a file can be created in the folder (a probe file of its own
@@ -1022,20 +1038,43 @@ begin
 end;
 {$ENDIF}
 
-{ Takes the lock that all game instances use before they read the
-  revisions and write the marks of a song (in both folders): the file
-  LockFile, opened exclusively with read access; on Windows it is deleted
-  when it is closed if it can be (a lock file that cannot be deleted is
-  held without).
-  Waits up to MARKS_LOCK_TIMEOUT while another writer holds it (mlrBusy if
-  it is still held then); mlrUnavailable if the file cannot be created at
-  all (e.g. the folder is not writable). }
+{$IFNDEF MSWINDOWS}
+{ What a failed flock() means. The marks are saved without a lock only where
+  no writer can have one: the file system does not know locks. A file opened
+  read-only is different, e.g. a network file system refuses to lock it
+  (EBADF), but another writer with more rights might hold the lock. }
+function FlockErrorResult(Error: longint; ReadOnly: boolean): TMarksLockResult;
+begin
+  if (not ReadOnly) and
+     ((Error = ESysENOLCK) or (Error = ESysENOSYS) or (Error = ESysEOPNOTSUPP) or
+      {$IFDEF DARWIN}(Error = 45 {ENOTSUP}) or{$ENDIF} (Error = ESysEINVAL)) then
+    Result := mlrLocked
+  else
+    Result := mlrBusy;
+end;
+
+{ True if the error of open() proves that no lock file can be used there.
+  Other errors (e.g. too many open files) may be gone the next time, then two
+  writers would take locks in different places. }
+function IsLockPlaceUnusable(Error: longint): boolean;
+begin
+  Result := (Error = ESysENOENT) or (Error = ESysENOTDIR) or (Error = ESysEACCES) or
+            (Error = ESysEPERM) or (Error = ESysEROFS) or (Error = ESysENAMETOOLONG) or
+            (Error = ESysELOOP);
+end;
+{$ENDIF}
+
 function AcquireMarksLock(const LockFile: IPath; out Lock: TMarksLock): TMarksLockResult;
 var
   Waited: integer;
   {$IFDEF MSWINDOWS}
   Error:       DWORD;
   SecondError: DWORD;
+  {$ELSE}
+  FileName: RawByteString;
+  ReadOnly: boolean;
+  Error:    longint;
+  Info:     TStat;
   {$ENDIF}
 begin
   Lock := TMarksLock(-1);
@@ -1081,18 +1120,35 @@ begin
     end;
     {$ELSE}
     // the file stays: removing it could let two writers lock two files
-    if not LockFile.Exists() then
-      FileClose(FileCreate(LockFile.ToNative()));
-    if not LockFile.Exists() then
-    begin
-      Result := mlrUnavailable;
-      Exit;
-    end;
-    Lock := FileOpen(LockFile.ToNative(), fmOpenReadWrite or fmShareExclusive);
+    FileName := LockFile.ToNative();
+    Lock := fpOpen(FileName, O_RDWR or O_CREAT, $1B6 {octal 666});
+    // a lock file that is read-only (e.g. it belongs to another user, or the
+    // media is write-protected) can be locked as well on most file systems
+    ReadOnly := (Lock = TMarksLock(-1)) and (fpGetErrno() <> ESysEINTR);
+    if (ReadOnly) then
+      Lock := fpOpen(FileName, O_RDONLY);
     if (Lock <> TMarksLock(-1)) then
     begin
-      Result := mlrLocked;
-      Exit;
+      if (fpFlock(Lock, LOCK_EX or LOCK_NB) = 0) then
+        Result := mlrLocked
+      else
+        Result := FlockErrorResult(fpGetErrno(), ReadOnly);
+      if (Result = mlrLocked) then
+        Exit;
+      fpClose(Lock);
+      Lock := TMarksLock(-1);
+    end
+    else
+    begin
+      Error := fpGetErrno();
+      // a lock file that is there but may not be opened belongs to another
+      // writer: a lock in another place would not keep that one out
+      if IsLockPlaceUnusable(Error) and
+         not (((Error = ESysEACCES) or (Error = ESysEPERM)) and (fpStat(FileName, Info) = 0)) then
+      begin
+        Result := mlrUnavailable;
+        Exit;
+      end;
     end;
     {$ENDIF}
     Result := mlrBusy;

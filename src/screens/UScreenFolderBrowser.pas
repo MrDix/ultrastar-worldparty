@@ -127,7 +127,7 @@ begin
   // the drive of "C:\" is "C:", the one of "\\server\share\" is "\\server\share";
   // compared as text because "C:" alone is expanded to the current directory
   FolderText := Folder.RemovePathDelim().ToUTF8();
-  Result := (FolderText = '') or (CompareText(FolderText, Folder.GetDrive().ToUTF8()) = 0);
+  Result := (FolderText = '') or (FolderText = PathDelim) or (CompareText(FolderText, Folder.GetDrive().ToUTF8()) = 0);
 end;
 
 function NormalizeFolder(const Folder: IPath): IPath;

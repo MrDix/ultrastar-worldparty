@@ -96,7 +96,7 @@ begin
   List := nil;
 
   try
-    Ini  := TMemIniFile.Create(CoversPath.Append('covers.ini').ToNative);
+    Ini  := TMemIniFile.Create(CoversPath.Append('Covers.ini').ToNative);
     List := TStringlist.Create;
 
     //Add every Cover in Covers Ini for Every Sorting option

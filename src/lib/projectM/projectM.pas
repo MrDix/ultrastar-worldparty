@@ -203,10 +203,6 @@ type
       procedure PreviousPreset();
       procedure NextPreset();
       procedure ToggleShowPresetNames();
-      
-      {$IF PROJECTM_VERSION >= 2000000}
-      procedure ToggleFullscreen();
-      {$IFEND}
 
       {$IF PROJECTM_VERSION >= 1000000}
       function InitRenderToTexture(): GLuint;
@@ -221,11 +217,6 @@ type
       procedure GetSettings(out settings: TSettings);
       {$IFEND}
 
-      {$IF PROJECTM_VERSION >= 2000000}
-      procedure LockPreset(lock: Boolean);
-      function IsPresetLocked: Boolean;
-      procedure SetBeatSensitivity(sensitivity: cfloat);
-      {$IFEND}
 
       property Initialized: Boolean read FInitialized; 
 
@@ -240,11 +231,6 @@ implementation
   {$I projectM-0_9.inc}
 {$IFEND}
 
-{$IF PROJECTM_VERSION >= 2000000}
-procedure TProjectM.ToggleFullscreen();
-begin
-end;
-{$IFEND}
 
 {$IF PROJECTM_VERSION > 1000000}
 procedure TProjectM.GetSettings(out settings: TSettings);

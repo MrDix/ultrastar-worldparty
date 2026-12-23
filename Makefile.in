@@ -60,6 +60,8 @@ USDXWP_BUILD_DIR := $(top_srcdir)/build
 USDXWP_LIB_DIR   := $(USDXWP_SRC_DIR)/lib
 
 INSTALL_DATADIR := $(datadir)/$(USDXWP_PACKAGE_NAME)
+# the name of this folder is also used by src/lib/openCV/opencv_library.pas
+INSTALL_LIBDIR := $(exec_prefix)/lib/ultrastar-worldparty
 
 #################################################
 # Binary name
@@ -83,6 +85,14 @@ USE_PROJECTM_CWRAPPER = @USE_PROJECTM_CWRAPPER@
 DEPS :=
 ifeq ($(USE_PROJECTM_CWRAPPER), yes)
 DEPS += $(PROJECTM_CWRAPPER_DIR)
+endif
+
+# optional library for webcam support, loaded at runtime
+USE_WEBCAM := @USE_WEBCAM@
+WEBCAM_DIR := $(USDXWP_LIB_DIR)/openCV/wrapper
+WEBCAM_LIB_NAME := @WEBCAM_LIB_NAME@
+ifeq ($(USE_WEBCAM), yes)
+DEPS += $(WEBCAM_DIR)
 endif
 
 #################################################
@@ -109,7 +119,7 @@ endif
 # This will disable parallel execution for ALL targets.
 ##
 
-BUILD_TARGETS = all debug release rebuild build
+BUILD_TARGETS = all debug release rebuild build check
 .PHONY: $(BUILD_TARGETS)
 $(BUILD_TARGETS): all-deps
 	$(MAKE) -C $(USDXWP_SRC_DIR) $@
@@ -117,7 +127,7 @@ $(BUILD_TARGETS): all-deps
 .PHONY: all-deps
 all-deps:
 	@for dir in $(DEPS); do \
-	  $(MAKE) -C "$$dir" all; \
+	  $(MAKE) -C "$$dir" all || exit 1; \
 	done
 
 .PHONY: clean
@@ -151,7 +161,7 @@ distclean: clean clean-game
 	$(RM) config.log config.status aclocal.m4 
 	$(RM_REC) autom4te.cache
 	$(RM) $(USDXWP_SRC_DIR)/config.inc 
-	$(RM) $(srcdir)/Makefile $(USDXWP_SRC_DIR)/Makefile $(PROJECTM_CWRAPPER_DIR)/Makefile
+	$(RM) $(srcdir)/Makefile $(USDXWP_SRC_DIR)/Makefile $(PROJECTM_CWRAPPER_DIR)/Makefile $(WEBCAM_DIR)/Makefile
 
 .PHONY: maintainer-clean
 maintainer-clean: distclean
@@ -217,12 +227,23 @@ install-strip:
                 install
 
 .PHONY: install-all
-install-all: install-exec install-plugins install-data
+install-all: install-exec install-plugins install-data install-desktop
 
 .PHONY: install-exec
 install-exec:
 	$(MKDIR) "$(DESTDIR)$(bindir)"
 	$(INSTALL_PROGRAM) "$(USDXWP_BIN)" "$(DESTDIR)$(bindir)"
+ifeq ($(USE_WEBCAM), yes)
+	$(MKDIR) "$(DESTDIR)$(INSTALL_LIBDIR)"
+	$(INSTALL) "$(USDXWP_GAME_DIR)/$(WEBCAM_LIB_NAME)" "$(DESTDIR)$(INSTALL_LIBDIR)"
+endif
+
+# entry in the menu of the desktop
+.PHONY: install-desktop
+install-desktop:
+	$(MKDIR) "$(DESTDIR)$(datadir)/applications" "$(DESTDIR)$(datadir)/icons/hicolor/256x256/apps"
+	$(INSTALL_DATA) "$(top_srcdir)/dists/linux/ultrastar-worldparty.desktop" "$(DESTDIR)$(datadir)/applications"
+	$(INSTALL_DATA) "$(top_srcdir)/icons/WorldParty.png" "$(DESTDIR)$(datadir)/icons/hicolor/256x256/apps/ultrastar-worldparty.png"
 
 # FPC target platform and processor
 PPLATFORM  := @FPC_PLATFORM@
@@ -231,7 +252,7 @@ PPROCESSOR := @FPC_PROCESSOR@
 .PHONY: install-plugins
 install-plugins:
 	$(MKDIR) "$(DESTDIR)$(INSTALL_DATADIR)/plugins"
-	$(INSTALL) "$(USDXWP_GAME_DIR)/plugins"/* "$(DESTDIR)$(INSTALL_DATADIR)/plugins"
+	$(INSTALL_DATA) "$(USDXWP_GAME_DIR)/plugins"/* "$(DESTDIR)$(INSTALL_DATADIR)/plugins"
 
 .PHONY: install-data
 install-data:
@@ -251,7 +272,7 @@ install-data:
             RECURSIVE_DST_DIR="$(DESTDIR)$(INSTALL_DATADIR)/resources" \
             install-data-recursive
 	$(MAKE) RECURSIVE_SRC_DIR="$(USDXWP_GAME_DIR)/soundfonts" \
-            RECURSIVE_DST_DIR="$(DESTDIR)$(INSTALL_DATADIR)/sounds" \
+            RECURSIVE_DST_DIR="$(DESTDIR)$(INSTALL_DATADIR)/soundfonts" \
             install-data-recursive
 	$(MAKE) RECURSIVE_SRC_DIR="$(USDXWP_GAME_DIR)/sounds" \
             RECURSIVE_DST_DIR="$(DESTDIR)$(INSTALL_DATADIR)/sounds" \
@@ -263,7 +284,7 @@ install-data:
             RECURSIVE_DST_DIR="$(DESTDIR)$(INSTALL_DATADIR)/visuals" \
             install-data-recursive
 	$(MAKE) RECURSIVE_SRC_DIR="$(USDXWP_GAME_DIR)/webs" \
-            RECURSIVE_DST_DIR="$(DESTDIR)$(INSTALL_DATADIR)/themes" \
+            RECURSIVE_DST_DIR="$(DESTDIR)$(INSTALL_DATADIR)/webs" \
             install-data-recursive
 	$(INSTALL_DATA) "LICENSE" "$(DESTDIR)$(INSTALL_DATADIR)/LICENSE"
 
@@ -290,7 +311,12 @@ install-data-recursive:
 uninstall: uninstall-all
 
 .PHONY: uninstall-all
-uninstall-all: uninstall-data uninstall-exec uninstall-plugins
+uninstall-all: uninstall-data uninstall-exec uninstall-plugins uninstall-desktop
+
+.PHONY: uninstall-desktop
+uninstall-desktop:
+	$(RM) "$(DESTDIR)$(datadir)/applications/ultrastar-worldparty.desktop"
+	$(RM) "$(DESTDIR)$(datadir)/icons/hicolor/256x256/apps/ultrastar-worldparty.png"
 
 .PHONY: uninstall-data
 uninstall-data:
@@ -304,12 +330,14 @@ uninstall-data:
 	$(RM_REC) "$(DESTDIR)$(INSTALL_DATADIR)/themes"
 	$(RM_REC) "$(DESTDIR)$(INSTALL_DATADIR)/visuals"
 	$(RM_REC) "$(DESTDIR)$(INSTALL_DATADIR)/webs"
-	$(RM)     "$(DESTDIR)$(INSTALL_DATADIR)/COPYING.txt"
+	$(RM)     "$(DESTDIR)$(INSTALL_DATADIR)/LICENSE"
 	-rmdir "$(DESTDIR)$(INSTALL_DATADIR)"
 
 .PHONY: uninstall-exec
 uninstall-exec:
 	$(RM) "$(DESTDIR)$(bindir)/$(USDXWP_BIN_NAME)"
+	$(RM) "$(DESTDIR)$(INSTALL_LIBDIR)/$(WEBCAM_LIB_NAME)"
+	-rmdir "$(DESTDIR)$(INSTALL_LIBDIR)"
 
 .PHONY: uninstall-plugins
 uninstall-plugins:
@@ -371,122 +399,3 @@ deb: all
 .PHONY: rpm
 rpm: all
 	@echo "Coming soon"
-
-
-#################################################
-# Mac OS X defines
-#################################################
-
-# otool: Mac OS X object file displaying tool
-OTOOL := /usr/bin/otool 
-# install_name_tool: Mac OS X tool to change dynamic shared library install names
-INSTALL_NAME_TOOL := /usr/bin/install_name_tool
-# hdiutil: Mac OS X disk image tool
-HDIUTIL := /usr/bin/hdiutil
-# pkgingLibDir := path for libraries installed using packaging system
-pkgingLibDir := @USE_OSX_PACKAGING_LIBDIR@
-
-#################################################
-# Mac OS X app-bundle
-#################################################
-
-macosx_bundle_path := USDXWorldParty.app/Contents
-.PHONY: macosx-app
-macosx-app: all 
-# Create double clickable Mac OS X application.
-
-	@echo ""
-	@echo "Creating the Mac OS X application"
-	@echo ""
-
-	$(MKDIR) $(macosx_bundle_path)
-
-# Put the icon file into its particular place. 
-# Must be done BEFORE info.plist is created.
-	$(MKDIR) $(macosx_bundle_path)/resources
-	$(INSTALL_DATA) icons/WorldParty.icns $(macosx_bundle_path)/resources/
-
-# the info.plist file
-	$(INSTALL_DATA) $(USDXWP_SRC_DIR)/macosx/Info.plist $(macosx_bundle_path)/
-
-# Copy the resources. 
-	$(MAKE) install-all INSTALL_DATADIR=$(macosx_bundle_path) bindir=$(macosx_bundle_path)/MacOS
-
-# Copy the lua plugins. 
-	$(MAKE) install-plugins INSTALL_DATADIR=$(macosx_bundle_path) bindir=$(macosx_bundle_path)/MacOS
-
-# Create the song directory. 
-	$(MKDIR) $(macosx_bundle_path)/songs
-
-# final messages
-	@echo ""
-	@echo "Mac OS X application created (USDXWorldParty.app)."
-	@echo "Using @USE_OSX_PACKAGING@ with libdir @USE_OSX_PACKAGING_LIBDIR@"
-	@echo "Please report issues to the developer team, preferably mischi."
-	@echo "Have fun."
-	@echo ""
-
-export some variables used by Makefile.osx-helper
-export USDXWP_BIN
-export pkgingLibDir
-export macosx_bundle_path
-export INSTALL
-export INSTALL_NAME_TOOL
-export OTOOL
-
-.PHONY: macosx-standalone-app
-macosx-standalone-app: macosx-app 
-# Create double clickable standalone Mac OS X application.
-# Not fully test, but should work on 10.5.
-
-	@echo ""
-	@echo "Creating the standalone Mac OS X application"
-	@echo ""
-
-	@rm -f $(macosx_bundle_path)/MacOS/$(USDXWP_BIN_NAME)
-	@$(MAKE) -f Makefile.osx-helper
-
-# do  not forget to sign the code
-#	codesign -f -s USDXWP-codesign USDXWorldParty.app
-
-# final messages
-	@echo ""
-	@echo "Standalone Mac OS X application created."
-	@echo ""
-
-.PHONY: macosx-dmg
-macosx-dmg: macosx-standalone-app
-	@if test -d "/Volumes/USDXWorldParty"; then\
-		echo "Error: there is already a disk mounted on /Volumes/USDXWorldParty";\
-		exit 1;\
-	fi
-	$(RM) USDXWorldParty.dmg
-	$(RM) USDXWorldParty.sparseimage
-	$(HDIUTIL) create -type SPARSE -size 100m -fs HFS+ -volname USDXWorldParty -ov USDXWorldParty.sparseimage
-	$(HDIUTIL) attach USDXWorldParty.sparseimage
-	/bin/ln -s /Applications /Volumes/USDXWorldParty/Applications
-	/bin/cp -R USDXWorldParty.app /Volumes/USDXWorldParty
-	$(MKDIR) /Volumes/USDXWorldParty/Licenses
-	find $(USDXWP_GAME_DIR) -name 'LICENSE.*' -maxdepth 1 -exec cp {} /Volumes/USDXWorldParty/Licenses \;
-#	/bin/cp WorldParty/icons/USDXWorldPartyVolumeIcon.icns /Volumes/USDXWorldParty/.VolumeIcon.icns
-#	/Developer/Tools/SetFile -a C /Volumes/USDXWorldParty/.VolumeIcon.icns /Volumes/USDXWorldParty
-	$(HDIUTIL) detach /Volumes/USDXWorldParty
-	$(HDIUTIL) convert USDXWorldParty.sparseimage -format UDBZ -o USDXWorldParty.dmg
-	$(RM) USDXWorldParty.sparseimage
-
-	@echo ""
-	@echo "DMG Disk image created (USDXWorldParty.dmg)."
-	@echo ""
-
-# remove Mac OS X apllication bundle and disk image
-.PHONY: clean-macosx
-clean-macosx: clean-macosx-app clean-macosx-dmg
-
-.PHONY: clean-macosx-app
-clean-macosx-app:
-	$(RM_REC) USDXWorldParty.app 
-
-.PHONY: clean-macosx-dmg
-clean-macosx-dmg:
-	$(RM) USDXWorldParty.dmg 
-	$(RM) USDXWorldParty.sparseimage

@@ -138,18 +138,20 @@ AC_SUBST(FPC_VERSION)
 AC_MSG_RESULT([@<:@$FPC_VERSION@:>@])
 
 FPC_PLATFORM=`${PPC} -iTO`
+# On macOS there are compilers for several processors side by side, take the one
+# for this system. This is a part of the command, as setting PFLAGS would drop
+# all default flags.
+if test x$FPC_PLATFORM = xdarwin; then
+  case `uname -m` in
+    x86_64) PPC="$PPC -Px86_64" ;;
+    arm64)  PPC="$PPC -Paarch64" ;;
+  esac
+fi
 FPC_PROCESSOR=`${PPC} -iTP`
 FPC_CPLATFORM=`${PPC} -iSO`
 FPC_CPROCESSOR=`${PPC} -iSP`
 
 FPC_TARGET=${FPC_PROCESSOR}-${FPC_PLATFORM}
-
-# Check for x86_64 on darwin
-if test x$FPC_PLATFORM = xdarwin; then
-  if test x`uname -m` = xx86_64; then
-    PFLAGS+=" -Px86_64 "
-  fi
-fi
 
 AC_SUBST(FPC_PLATFORM)
 AC_SUBST(FPC_PROCESSOR)

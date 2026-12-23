@@ -1,6 +1,4 @@
 [![PayPal Donation](https://github.com/Daniel20Ultrastar-es/WorldParty-testing/blob/master/promo/Donate-Paypal.svg)](https://www.paypal.com/cgi-bin/webscr?item_name=Ultrastar+Espa%f1a+&cmd=_donations&currency_code=EUR&business=donaciones%40ultrastar-es.org)
-[![ultrastar-worldparty](https://snapcraft.io/ultrastar-worldparty/badge.svg)](https://snapcraft.io/ultrastar-worldparty)
-[![ultrastar-worldparty](https://snapcraft.io/ultrastar-worldparty/trending.svg?name=0)](https://snapcraft.io/ultrastar-worldparty)
 
 # UltraStar WorldParty
 
@@ -24,12 +22,143 @@ Official Website:  https://ultrastar-es.org
 ## Documentation
 Visit our [Wiki](https://github.com/ultrastares/ultrastar-worldparty/wiki) to get help about how to compile the game, see changelog, etc..
 
+## Installing and starting
+
+The packages are built by the CI of this repository, as artifacts of the
+workflow runs **Build** and **Linux and macOS**. Take them from the latest
+successful run of the branch `alfa`. The runs of pull requests contain
+proposed changes that nobody has checked yet.
+
+| System | Package | Start |
+|---|---|---|
+| Windows 7 or later | installer or portable archive | start menu or `WorldParty.exe` |
+| Linux with glibc 2.35 or later (2022), separate for `x86_64` and `aarch64` (64-bit ARM) | `WorldParty-linux-….AppImage` | `chmod +x` the file and start it, nothing has to be installed |
+| | `WorldParty-linux-….tar.gz` | unpack it anywhere, start `WorldParty` in the folder |
+| macOS 11 or later, separate for `arm64` (Apple processors) and `x86_64` (Intel) | `WorldParty-macos-….dmg` | drag the application to the folder Applications |
+
+**Linux:** X11 and Wayland, PulseAudio, PipeWire, ALSA and JACK are
+supported; `SDL_VIDEODRIVER` (`x11`, `wayland`) and `SDL_AUDIODRIVER`
+(`pulseaudio`, `pipewire`, `alsa`, `jack`) choose one if the automatic
+choice does not work. OpenGL drivers have to be installed, as on every
+desktop. Unlike a snap, the packages do not run in a sandbox.
+
+**macOS:** the application is not notarized, so the system refuses to open
+it at first. Try to open it once, then choose *Open Anyway* in *System
+Settings → Privacy & Security* (or run `xattr -dr com.apple.quarantine
+/Applications/WorldParty.app`). The system asks for the permission to use
+the microphone while the game starts, as it looks for the available
+microphones; it can be changed later in *Privacy & Security → Microphone*.
+
+### Where the files are
+
+| | Windows | Linux | macOS |
+|---|---|---|---|
+| Settings, scores, screenshots, playlists | `%APPDATA%\WorldParty` | `~/.ultrastar-worldparty` | `~/Library/Application Support/UltraStar WorldParty` |
+| Songs (more folders can be added) | `songs` in the folder above | `songs` in the folder above | `songs` in the folder above and `~/Music/UltraStar WorldParty` |
+| Log files | next to the settings | `logs` in the folder above | `~/Library/Logs/UltraStar WorldParty` |
+
+If the game is started from a folder with all its files that the user can
+write to (portable use, or the `game` folder of the source code),
+everything is in this folder instead.
+
+To take over the settings and scores of an older folder, start the package
+once, close the game and copy `config.ini`, `Ultrastar.db` and the folders
+`playlists`, `covers`, `screenshots` and `feedback` (if present) from the old
+folder to the one in the table. They replace the files there, so keep a copy
+of that folder if it already holds scores, and keep the old folder until the
+new version shows the scores. Do not copy the songs: leave them where they are
+and add their folder in the settings. Marks in the folder `feedback` are found
+only if the path of the song is exactly the same as before; marks next to a
+song are always found. Song folders in `config.ini` have to exist on the new
+system.
+
+Nothing is copied or deleted automatically. From then on the two folders are
+separate: scores, settings and marks in the folder `feedback` saved by the
+new version are not seen by an old one, and the other way round, and they
+cannot be merged.
+So do not go back and forth between the two, and do not run them at the same
+time.
+
+There was no package for macOS before; if you built the game there yourself,
+the old folder is `~/Library/Application Support/UltraStarDeluxe1.3`, which
+another karaoke game may use, too.
+
+### Webcam
+
+On Linux and macOS the menu offers the first two cameras. The environment
+variable `WORLDPARTY_WEBCAM` selects another source, on Linux a device file
+such as `/dev/video4`.
+
+## Building
+
+**Windows:** Free Pascal 3.2.2 (i386), see `.github/workflows/build.yml`.
+
+**Linux:** Free Pascal 3.2.2, FFmpeg 5 to 8, and the development files of
+SDL2, SDL2_image, freetype, SQLite and Lua (5.1 to 5.4); optional: OpenCV 4
+(webcam), projectM 2 (visualizations). On Debian 12 and 13, Ubuntu 24.04 and
+26.04:
+
+```sh
+sudo apt install fpc g++ make autoconf automake pkg-config \
+  libsdl2-dev libsdl2-image-dev libfreetype-dev libsqlite3-dev liblua5.4-dev \
+  libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev \
+  libopencv-dev
+./autogen.sh
+./configure
+make
+make check            # unit tests
+game/WorldParty       # start without installing
+sudo make install     # or install it
+```
+
+For visualizations install `libprojectm-dev`, too, on Ubuntu. The packages of
+Debian 12 and 13 contain projectM 3, which is not supported; the game works
+without visualizations there.
+
+**Packages for Linux and macOS:** `dists/build-deps.sh <folder>` downloads and
+builds the libraries, `dists/linux/package.sh <folder>` or
+`dists/macos/package.sh <folder>` builds the game, runs the unit tests and
+creates the packages in `dists/output`. The tools that are needed are listed
+in `.github/workflows/linux-macos.yml`.
+
+**Tests:** besides `make check`, `tests/smoke_test.py <executable> <folder>`
+plays a generated song in the real game (menu, song selection, singing with
+video, jumping between lines, comment dialog, score) and checks the files
+the game has written. With `--microphone` it sings into a simulated microphone
+and checks the saved score. The executable must not be in a writable folder
+with the game files (portable use), and the output folder must not exist yet.
+`tests/make_test_song.py` only creates the song.
+
+### Libraries in the packages for Linux and macOS
+
+All are built from the official source releases without changes (projectM: a
+small patch in `dists/patches`); versions, addresses and checksums are in
+`dists/build-deps.sh`. The licence texts are part of the packages, on Linux in
+`usr/share/doc/ultrastar-worldparty`, on macOS in
+`Contents/Resources/library-licenses` of the application. The software is
+based in part on the work of the Independent JPEG Group.
+
+| Library | Licence |
+|---|---|
+| SDL2, SDL2_image | zlib (parts: BSD, MIT) |
+| FFmpeg (decoders only, no GPL parts) | LGPL 2.1 or later |
+| dav1d | BSD 2-clause |
+| libwebp | BSD 3-clause |
+| FreeType | FreeType License (parts: MIT) |
+| Lua | MIT |
+| OpenCV | Apache 2.0 (SoftFloat in it: BSD 3-clause) |
+| libjpeg-turbo (part of OpenCV) | IJG and BSD 3-clause |
+| projectM | LGPL 2.1 or later (parts: BSD, MIT) |
+| SQLite (Linux: from the build system) | public domain |
+| AppImage runtime (Linux) | MIT, contains libfuse (LGPL 2.1), squashfuse, zstd, zlib, mimalloc and musl |
+
+The proprietary audio library of the Windows version is not used on Linux and
+macOS; SDL and FFmpeg do its work there.
+
 ## Song directories
 
-The game reads its settings from `config.ini`. When installed with the
-installer, the file lives in the per-user application data folder
-(`%APPDATA%\WorldParty` on Windows); when the game folder itself is
-writable (portable use), it sits next to the executable instead.
+The game reads its settings from `config.ini`, see [Where the files
+are](#where-the-files-are).
 
 Song folders are configured in the `[Directories]` section:
 
@@ -342,11 +471,11 @@ that are sung again add their beats again, with the same beat numbers.
   is four times the value in the song file), `duet`, and `trackParts`:
   the chart part (1 for `P1`, 2 for `P2`) sung on each track, e.g. `[2,
   1]` when the duet parts were swapped in the song menu (`[1]` for songs
-  that are no duets). `md5` is the value the game uses for its scores: on
-  Windows a digest of the body lines of the song file (notes, line
-  breaks, part markers) as the parser read them, not of the whole file,
-  `unknown` on other systems. It is not comparable to a digest of the
-  file and not meant to identify a chart; `chartDigest` is.
+  that are no duets). `md5` is the value the game uses for its scores: a
+  digest of the body lines of the song file (notes, line breaks, part
+  markers) as the parser read them, not of the whole file. It is not
+  comparable to a digest of the file and not meant to identify a chart;
+  `chartDigest` is.
 * `source`: `microphone`, or `vocals` when the developer option
   `VocalsInput` analyzed the song's `#VOCALS` track instead.
 * `lineSeeks`: the number of jumps between lines; when it is not 0,

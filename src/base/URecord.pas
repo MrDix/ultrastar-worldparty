@@ -1025,6 +1025,7 @@ end;
 function TVocalsInput.Decode(Stream: TAudioDecodeStream): boolean;
 const
   ChunkSize = 65536; // bytes decoded at once
+  MaxWait   = 5000;  // ms without new data
 var
   SrcFormat:  TAudioFormatInfo;
   Chunk:      array of byte;
@@ -1034,6 +1035,7 @@ var
   Channel:    integer;
   Data:       PByte;
   Sum:        double;
+  LastData:   cardinal;
 begin
   Result := false;
   SrcFormat := Stream.GetAudioFormatInfo();
@@ -1051,6 +1053,7 @@ begin
   SampleCount := 0;
   SetLength(Chunk, (ChunkSize div SrcFormat.FrameSize) * SrcFormat.FrameSize);
 
+  LastData := SDL_GetTicks();
   repeat
     BytesRead := Stream.ReadData(@Chunk[0], Length(Chunk));
     FrameCount := Max(BytesRead, 0) div SrcFormat.FrameSize;
@@ -1078,7 +1081,14 @@ begin
       Samples[SampleCount] := smallint(EnsureRange(Round(Sum / SrcFormat.Channels * 32767), -32768, 32767));
       Inc(SampleCount);
     end;
-  until (FrameCount = 0);
+
+    if (FrameCount > 0) then
+      LastData := SDL_GetTicks()
+    else if (BytesRead >= 0) and (not Stream.EOF) and (not Stream.Error) then
+      // the decoder returns no data if reading the file takes a moment, too
+      SDL_Delay(1);
+  until (BytesRead < 0) or Stream.EOF or Stream.Error or
+        (SDL_GetTicks() - LastData > MaxWait);
 
   SetLength(Samples, SampleCount);
   Result := (SampleCount > 0);

@@ -44,6 +44,7 @@
 
   // enable debug-mode. For development only!
   {.$DEFINE DEBUG}
+  {$DEFINE CONSOLE}
   {$DEFINE UTF8_FILENAMES}
 {$ELSEIF Defined(UNIX)}
   // include defines but no constants
@@ -56,6 +57,7 @@
   // use "configure --enable-debug", "make debug" or
   // the command-line parameter "-debug" instead of defining DEBUG directly
   {.$DEFINE DEBUG}
+  {$DEFINE CONSOLE}
 {$IFEND}
 
 // projectM config
