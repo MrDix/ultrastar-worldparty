@@ -129,6 +129,8 @@ def main():
                  "package, or make the folder read-only (chmod -R a-w) and do "
                  "not run the test as root.")
     if options.songs:
+        if not os.path.isdir(options.songs):
+            sys.exit(options.songs + " is not a folder.")
         # compared as folders, not as names: volumes can ignore the case
         parent = os.path.realpath(output)
         while True:
