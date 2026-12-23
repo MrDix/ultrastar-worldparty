@@ -360,7 +360,8 @@ begin
         end
         else
         begin
-          if fShowVisualization and CurrentSong.Background.IsSet() then
+          // without visualizations: video -> background -> video
+          if (fShowVisualization or (Visualization = nil)) and CurrentSong.Background.IsSet() then
           begin //switch to Background only
             Log.LogStatus('decided to switch to background', 'UScreenSing.ParseInput');
             fShowBackground := true;
@@ -375,6 +376,11 @@ begin
             fCurrentVideo := Visualization.Open(PATH_NONE);
             fCurrentVideo.play;
             Log.LogStatus('finished switching to visualization', 'UScreenSing.ParseInput');
+          end
+          else if (fCurrentVideo = nil) and (fVideoClip <> nil) then
+          begin //the video was replaced by the webcam
+            fCurrentVideo := fVideoClip;
+            fCurrentVideo.Position := CurrentSong.VideoGAP + CurrentSong.Start + AudioPlayback.Position;
           end;
         end;
         Exit;
