@@ -48,7 +48,6 @@ Settings → Privacy & Security* (or run `xattr -dr com.apple.quarantine
 /Applications/WorldParty.app`). The system asks for the permission to use
 the microphone while the game starts, as it looks for the available
 microphones; it can be changed later in *Privacy & Security → Microphone*.
-The package for Apple processors has not passed a complete play test yet.
 
 ### Where the files are
 
