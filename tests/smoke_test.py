@@ -31,6 +31,7 @@ import sys
 
 TESTS = os.path.dirname(os.path.abspath(__file__))
 MAC = sys.platform == "darwin"
+MARKER = "smoke-test-output"
 CONFIG = """[General]
 Players=1
 Language=English
@@ -118,15 +119,25 @@ def main():
     parser.add_argument("--songs", help="folder with a finished test song")
     parser.add_argument("--debugger", metavar="SYMBOLS")
     options = parser.parse_args()
-    executable = os.path.abspath(options.executable)
+    # the game looks for its files beside the path it was started with
+    executable = os.path.realpath(options.executable)
     output = os.path.abspath(options.output)
-    folder = os.path.dirname(os.path.realpath(executable))
+    folder = os.path.dirname(executable)
     if os.path.isdir(os.path.join(folder, "languages")) and os.access(folder, os.W_OK):
         sys.exit("The game would run in portable mode and use the settings and "
                  "scores in " + folder + ", as this folder is writable. Use a "
                  "package, or make the folder read-only (chmod -R a-w) and do "
                  "not run the test as root.")
-    shutil.rmtree(output, ignore_errors=True)
+    # only the output of an earlier test is deleted
+    marker = os.path.join(output, MARKER)
+    if os.path.isfile(marker):
+        shutil.rmtree(output)
+    elif os.path.lexists(output) and not (os.path.isdir(output) and
+                                          not os.listdir(output)):
+        sys.exit(output + " exists and is not the output of an earlier test. "
+                 "Use a new folder.")
+    os.makedirs(output, exist_ok=True)
+    open(marker, "w").close()
     home = os.path.join(output, "Höme Földer")
     if MAC:
         data = os.path.join(home, "Library/Application Support/UltraStar WorldParty")
