@@ -381,31 +381,12 @@ begin
     Close();
     Exit;
   end;
-
-  // Request stereo from the decoders for AC-3, they use the mixing levels of
-  // the file. A few others know the option, too, but some versions of them tell
-  // the real number of channels after the first frame only.
-  if (AnsiString(PAnsiChar(fCodec^.name)) = 'ac3') or
-     (AnsiString(PAnsiChar(fCodec^.name)) = 'eac3') then
-  begin
-    {$IF LIBAVUTIL_VERSION >= 59000000}
-    // an option of the decoder, not of the codec context itself
-    FillChar(ChannelLayout, SizeOf(ChannelLayout), 0);
-    if (av_channel_layout_from_string(@ChannelLayout, 'stereo') < 0) or
-       (av_opt_set_chlayout(fCodecCtx, 'downmix', @ChannelLayout, AV_OPT_SEARCH_CHILDREN) < 0) then
-      Log.LogWarn('The decoder does not mix to stereo', 'UAudio_FFmpeg');
-    {$ELSE}
-    fCodecCtx^.request_channel_layout := 3; // AV_CH_LAYOUT_STEREO
-    {$IFEND}
-  end;
   {$ELSE}
   fCodecCtx := fAudioStream^.codec;
 
   // TODO: should we use this or not? Should we allow 5.1 channel audio?
 
-  {$IF LIBAVCODEC_VERSION >= 56042000}
-  fCodecCtx^.request_channel_layout := ($20000000 or $40000000); //avcodec.c AV_CH_LAYOUT_STEREO_DOWNMIX;
-  {$ELSEIF LIBAVCODEC_VERSION >= 51042000}
+  {$IF (LIBAVCODEC_VERSION >= 51042000) and (LIBAVCODEC_VERSION < 56042000)}
   if (fCodecCtx^.channels > 0) then
     fCodecCtx^.request_channels := Min(2, fCodecCtx^.channels)
   else
@@ -425,6 +406,25 @@ begin
   fCodecCtx^.debug_mv := 0;
   {$ENDIF}
   fCodecCtx^.debug := 0;
+
+  {$IF LIBAVCODEC_VERSION >= 56042000}
+  // Request stereo from the decoders for AC-3, they use the mixing levels of
+  // the file. A few others know the option, too, but some versions of them tell
+  // the real number of channels after the first frame only.
+  if (AnsiString(PAnsiChar(fCodec^.name)) = 'ac3') or
+     (AnsiString(PAnsiChar(fCodec^.name)) = 'eac3') then
+  begin
+    {$IF LIBAVUTIL_VERSION >= 59000000}
+    // an option of the decoder, not of the codec context itself
+    FillChar(ChannelLayout, SizeOf(ChannelLayout), 0);
+    if (av_channel_layout_from_string(@ChannelLayout, 'stereo') < 0) or
+       (av_opt_set_chlayout(fCodecCtx, 'downmix', @ChannelLayout, AV_OPT_SEARCH_CHILDREN) < 0) then
+      Log.LogWarn('The decoder does not mix to stereo', 'UAudio_FFmpeg');
+    {$ELSE}
+    fCodecCtx^.request_channel_layout := 3; // AV_CH_LAYOUT_STEREO
+    {$IFEND}
+  end;
+  {$IFEND}
 
   // request required sample format
   // reference:
