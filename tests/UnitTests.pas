@@ -57,10 +57,10 @@ uses
   {$IFDEF UseBASS}
   UAudioInput_Bass,
   UAudioPlayback_Bass,
-  {$ELSE}
+  {$ENDIF}
+  // like in the game: used if BASS cannot open the sound device
   UAudioInput_SDL,
   UAudioPlayback_SDL,
-  {$ENDIF}
   UAudioDecoder_FFmpeg;
 
 var
@@ -261,12 +261,15 @@ end;
 // mixing to stereo is requested from the decoder, the number of channels has
 // to be known before the first frame
 procedure TestSurroundSound;
+const
+  MaxWait = 5000; // ms without new data
 var
   Buffer: TCaptureBuffer;
   FileName: IPath;
   Stream: TAudioDecodeStream;
   Data: array[0..8191] of byte;
   Size, Count, I: integer;
+  LastData: QWord;
 begin
   FileName := Path(ExtractFilePath(ParamStr(0)) + 'surround.ac3');
   Stream := nil;
@@ -278,12 +281,16 @@ begin
     Exit;
   CheckEquals('2', IntToStr(Stream.GetAudioFormatInfo.Channels), 'surround sound: mixed to stereo');
   Size := 0;
+  LastData := GetTickCount64;
   repeat
     Count := Stream.ReadData(@Data[0], SizeOf(Data));
     Inc(Size, Max(Count, 0));
-    if Count = 0 then
+    if Count > 0 then
+      LastData := GetTickCount64
+    else
       Sleep(1);
-  until (Count < 0) or Stream.EOF or Stream.Error;
+  until (Count < 0) or Stream.EOF or Stream.Error or
+        (GetTickCount64 - LastData > MaxWait);
   // half a second, the last frame is filled up
   Check(InRange(Size / Stream.GetAudioFormatInfo.BytesPerSec, 0.49, 0.56),
         'surround sound: length (' + IntToStr(Size) + ' bytes)');
