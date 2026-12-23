@@ -3,3 +3,5 @@
 *.in  text eol=lf
 *.ac  text eol=lf
 *.m4  text eol=lf
+*.patch text eol=lf
+install text eol=lf
