@@ -21,7 +21,7 @@
 program UnitTests;
 
 {* Tests of the platform dependent code that work without window and sound.
- * Built and started by "make check" (see tests/Makefile.in). *}
+ * Built and started by "make check" (see src/Makefile.in). *}
 
 {$MODE OBJFPC}{$H+}
 {$CODEPAGE UTF8}
@@ -241,7 +241,9 @@ begin
       VocalsInput.FillBuffer(Buffer, (Tone + 0.8) * TONE_LENGTH / RATE);
       Buffer.AnalyzeBuffer;
       if Buffer.ToneAbs = Tone then
-        Inc(Correct);
+        Inc(Correct)
+      else
+        WriteLn('        tone ', Tone, ' detected as ', Buffer.ToneAbs);
     end;
     CheckEquals(IntToStr(NumHalftones), IntToStr(Correct), 'all tones are detected');
     VocalsInput.FillBuffer(Buffer, 1000);
