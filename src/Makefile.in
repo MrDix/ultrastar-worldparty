@@ -276,7 +276,7 @@ check: build
 	done
 	$(PPC) $(strip $(PFLAGS_ALL)) -Fu$(TEST_DIR) -FU$(TEST_DIR) -o$(TEST_DIR)/UnitTests $(TEST_SRC)
 	-cp $(USDXWP_GAME_DIR)/libworldparty-webcam.* "$(TEST_DIR)"
-	cp $(top_srcdir)/tests/surround.ac3 "$(TEST_DIR)"
+	cp $(top_srcdir)/tests/surround.ac3 $(top_srcdir)/tests/ramp.nut "$(TEST_DIR)"
 	$(TEST_DIR)/UnitTests
 
 #################################################

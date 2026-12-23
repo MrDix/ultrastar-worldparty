@@ -35,7 +35,9 @@ uses
   BaseUnix,
   {$ENDIF}
   Classes,
+  ctypes,
   Math,
+  SDL2,
   SysUtils,
   opencv_core,
   opencv_highgui,
@@ -100,6 +102,8 @@ begin
 end;
 
 procedure TestPaths;
+var
+  Same: boolean;
 begin
   WriteFile('Folder/File.txt', 'x');
   Check(Path(TestDir + 'Folder').Exists(), 'a folder exists');
@@ -116,6 +120,28 @@ begin
   {$ENDIF}
   Check(Path('/a/B').Equals(Path('/a/b')) <> FileSystem.IsCaseSensitive(), 'the file system decides by default');
   Check(not Path('/a/b').Equals(Path('/a/c'), true), 'different names are different');
+
+  // on macOS it depends on the volume whether these are two folders
+  WriteFile('Case/Pop/File.txt', 'x');
+  ForceDirectories(TestDir + 'Case/pop');
+  Same := Path(TestDir + 'Case/pop/File.txt').Exists();
+  Check(Path(TestDir + 'Case/Pop').Equals(Path(TestDir + 'Case/pop/')) = Same,
+        'folders are equal only if the volume ignores the case');
+  Check(Path(TestDir + 'Case/pop/Sub').IsChildOf(Path(TestDir + 'Case/Pop'), false) = Same,
+        'the same for their sub-folders');
+  Check(Path(TestDir + 'Case/Pop/Sub').IsChildOf(Path(TestDir + 'Case/Pop'), false), 'a sub-folder is a child');
+  Check(not Path(TestDir + 'Case/Pop2/Sub').IsChildOf(Path(TestDir + 'Case/Pop'), false), 'a similar name is no child');
+  {$IFDEF UNIX}
+  if fpSymlink(PAnsiChar(TestDir + 'Case/Pop'), PAnsiChar(TestDir + 'Case/POP')) = 0 then
+    Check(Path(TestDir + 'Case/POP').Equals(Path(TestDir + 'Case/Pop')), 'two names of the same folder are equal');
+
+  Check(not Path('/').Equals(PATH_NONE), 'the root folder is a path');
+  Check(Path('/').Equals(Path('/')), 'the root folder is equal to itself');
+  CheckEquals('/', Path('/').RemovePathDelim().ToUTF8(), 'the root folder keeps its delimiter');
+  CheckEquals('/', Path('/a/').GetParent().ToUTF8(), 'the root folder is a parent');
+  Check(Path('/').GetParent().IsUnset(), 'the root folder has no parent');
+  Check(Path('/a').IsChildOf(Path('/'), false), 'all folders are children of the root folder');
+  {$ENDIF}
 
   WriteFile(#$C3#$84'ffin/Na'#$C3#$AF've.txt', 'x');
   Check(Path(TestDir + #$C3#$84'ffin/Na'#$C3#$AF've.txt').IsFile(), 'non-ASCII names');
@@ -305,6 +331,106 @@ begin
   VocalsInput.Close;
 end;
 
+// The samples of the file are numbered (0, 1, 2...), 8000 in a second. It has
+// one index entry only, so after a seek many packets have to be dropped.
+procedure TestSeek;
+const
+  MaxWait = 5000; // ms without new data
+  Targets: array[0..6] of double = (1.3, 2.75, 0.05, 1.0, 0.3, 0, 2.0);
+var
+  Stream: TAudioDecodeStream;
+  Data: array[0..63] of smallint; // less than a packet (320)
+  Count, Total, First, I, Target: integer;
+  LastData: QWord;
+  Position, Delay: double;
+begin
+  Stream := nil;
+  for I := 0 to AudioDecoders.Count - 1 do
+    if Stream = nil then
+      Stream := IAudioDecoder(AudioDecoders[I]).Open(Path(ExtractFilePath(ParamStr(0)) + 'ramp.nut'));
+  Check(Stream <> nil, 'seek: opened');
+  if Stream = nil then
+    Exit;
+  for Target := 0 to High(Targets) do
+  begin
+    Stream.Position := Targets[Target];
+    First := -1;
+    Delay := 0;
+    Total := 0;
+    LastData := GetTickCount64;
+    repeat
+      Count := Stream.ReadData(@Data[0], SizeOf(Data)) div SizeOf(Data[0]);
+      if Count > 0 then
+      begin
+        LastData := GetTickCount64;
+        if Total = 0 then
+          First := Data[0];
+        // the position is the one after the samples that were read
+        Position := (Data[Count - 1] + 1) / 8000;
+        if Abs(Position - Stream.Position) > Abs(Delay) then
+          Delay := Position - Stream.Position;
+        Inc(Total, Count);
+      end
+      else
+        Sleep(1);
+    until (Count < 0) or (Total >= 1600) or Stream.EOF or Stream.Error or
+          (GetTickCount64 - LastData > MaxWait);
+    {$IFDEF UNIX} // the version for Windows starts at the packet before
+    Check(Abs(First - Targets[Target] * 8000) <= 1,
+          Format('seek: %.2f s, starts there (%.4f)', [Targets[Target], First / 8000]));
+    {$ENDIF}
+    Check((Abs(Delay) < 0.0002) and (Total >= 1600),
+          Format('seek: %.2f s, the clock is right (%.4f)', [Targets[Target], Delay]));
+  end;
+  Stream.Free;
+end;
+
+{ the thread of a library, like the one that calls the audio callback }
+function FloatingPointThread(Data: pointer): integer; cdecl;
+var
+  Zero, Big: double;
+  Text: string;
+  Buffer: pointer;
+begin
+  Result := 0;
+  try
+    // the first use of a thread variable initializes the thread for Pascal
+    Text := IntToStr(PtrUInt(Data));
+    Buffer := GetMem(Length(Text));
+    FreeMem(Buffer);
+    Zero := Length(Text) - Length(Text);
+    Big := 1e300 + Zero;
+    if IsInfinite(1 / Zero) and IsNan(Zero / Zero) and
+       IsInfinite(Big * Big) then
+      Result := 1;
+    if GetExceptionMask = [exInvalidOp, exDenormalized, exZeroDivide,
+       exOverflow, exUnderflow, exPrecision] then
+      Inc(Result, 2);
+  except
+    Result := -1;
+  end;
+end;
+
+function PascalFloatingPointThread(Data: pointer): PtrInt;
+begin
+  PInteger(Data)^ := FloatingPointThread(Data);
+  Result := 0;
+end;
+
+{ no floating point exceptions, the C libraries do not expect them }
+procedure TestFloatingPoint;
+var
+  Code: cint;
+begin
+  Check(FloatingPointThread(nil) = 3, 'floating point: main thread');
+  Code := 0;
+  SDL_WaitThread(SDL_CreateThread(@FloatingPointThread, nil, nil), @Code);
+  Check(Code = 3, 'floating point: thread of a library (' + IntToStr(Code) + ')');
+  Code := 0;
+  WaitForThreadTerminate(BeginThread(@PascalFloatingPointThread, @Code), 10000);
+  Check(Code = 3, 'floating point: Pascal thread (' + IntToStr(Code) + ')');
+end;
+
 procedure TestMarksLock;
 var
   Folder: string;
@@ -322,6 +448,12 @@ begin
   Check(AcquireMarksLock(Path(Folder + 'none' + PathDelim + 'marks.lock'), First) = mlrUnavailable,
         'lock: no folder');
   {$IFDEF UNIX}
+  // a network file system does not lock a file that is opened read-only
+  Check(FlockErrorResult(ESysEBADF, true) = mlrBusy, 'lock: refused for a read-only file');
+  Check(FlockErrorResult(ESysENOLCK, true) = mlrBusy, 'lock: no locks, but read-only');
+  Check(FlockErrorResult(ESysENOLCK, false) = mlrLocked, 'lock: file system without locks');
+  Check(FlockErrorResult(ESysEWOULDBLOCK, false) = mlrBusy, 'lock: held');
+  Check(FlockErrorResult(ESysEIO, false) = mlrBusy, 'lock: other errors');
   // the administrator may write to everything, there these always pass
   LockFile := Path(Folder + 'readonly.lock');
   FileClose(FileCreate(Folder + 'readonly.lock'));
@@ -415,7 +547,9 @@ begin
   Log.SetLogFileLevel(0);
   Ini := TIni.Create;
   DefaultFormatSettings.DecimalSeparator := '.';
+  DisableFloatingPointExceptions;
   try
+    TestFloatingPoint;
     TestPaths;
     TestSongs;
     TestCharacters;
@@ -425,6 +559,7 @@ begin
     InitializeSound;
     TestPitchDetection;
     TestSurroundSound;
+    TestSeek;
     TestMarksLock;
     {$IFDEF UNIX}
     TestWebcamLibrary;
