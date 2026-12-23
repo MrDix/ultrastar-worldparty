@@ -6,9 +6,9 @@ usage: smoke_test.py <executable> <output folder> [--visualization]
 
 For Linux and macOS. Needs a display (a virtual one is enough) and a C
 compiler, no sound card. The song is created with make_test_song.py, which
-needs the ffmpeg command line tool, or taken from the given folder. The game runs with an empty
-home folder, so an existing configuration is not touched. The screenshots stay
-in the output folder.
+needs the ffmpeg command line tool, or taken from the given folder. The game
+runs with an empty home folder, so an existing configuration is not touched.
+The screenshots and log files stay in the output folder.
 """
 import argparse
 import glob
@@ -111,18 +111,18 @@ def main():
               marks[0]["comment"] == "test")
     except (OSError, KeyError) as error:
         check("comment saved: %r" % error, False)
-    logs = glob.glob(os.path.join(folder, "feedback", "*.json"))
-    check("pitch log", len(logs) == 1)
-    if logs:
-        with open(logs[0], encoding="utf-8") as file:
-            log = json.load(file)
-        beats = log["beats"]
+    pitch_logs = glob.glob(os.path.join(folder, "feedback", "*.json"))
+    check("pitch log", len(pitch_logs) == 1)
+    if pitch_logs:
+        with open(pitch_logs[0], encoding="utf-8") as file:
+            pitch_log = json.load(file)
+        beats = pitch_log["beats"]
         hits = sum(beat[6] for beat in beats)
         check("%d of %d beats hit" % (hits, len(beats)),
               len(beats) > 200 and hits >= 0.97 * len(beats))
-        check("line jumps counted (%s)" % log["lineSeeks"], log["lineSeeks"] == 3)
-    for file in glob.glob(os.path.join(data, "*.log")) + glob.glob(
-            os.path.join(home, "Library/Logs/*/*.log")):
+        check("line jumps counted (%s)" % pitch_log["lineSeeks"],
+              pitch_log["lineSeeks"] == 3)
+    for file in glob.glob(os.path.join(logs, "*.log")):
         shutil.copy(file, output)
     if failed:
         with open(os.path.join(output, "output.txt"), errors="replace") as log:
