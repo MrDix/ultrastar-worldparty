@@ -1,0 +1,264 @@
+{* UltraStar WorldParty - Karaoke Game
+ *
+ * UltraStar WorldParty is the legal property of its developers, whose names
+ * are too numerous to list here. Please refer to the COPYRIGHT.txt file
+ * distributed with this source distribution.
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <http://www.gnu.org/licenses/>.
+ *}
+
+program UnitTests;
+
+{* Tests of the platform dependent code that work without window and sound.
+ * Built and started by "make check" (see tests/Makefile.in). *}
+
+{$MODE OBJFPC}{$H+}
+
+uses
+  {$IFDEF UNIX}
+  cthreads,
+  cwstring,
+  {$ENDIF}
+  Classes,
+  SysUtils,
+  opencv_core,
+  opencv_highgui,
+  opencv_imgproc,
+  opencv_types,
+  UCommandLine,
+  UCommon,
+  UFilesystem,
+  UIni,
+  ULog,
+  UPath,
+  UPlatform,
+  USong,
+  UUnicodeUtils;
+
+var
+  Failures: integer = 0;
+  TestDir: string;
+
+procedure Check(Condition: boolean; const Name: string);
+begin
+  if Condition then
+    WriteLn('ok      ', Name)
+  else
+  begin
+    WriteLn('FAILED  ', Name);
+    Inc(Failures);
+  end;
+end;
+
+procedure CheckEquals(const Expected, Actual, Name: string);
+begin
+  Check(Expected = Actual, Name);
+  if Expected <> Actual then
+    WriteLn('          expected "', Expected, '" but got "', Actual, '"');
+end;
+
+procedure WriteFile(const Name, Content: string);
+var
+  Stream: TFileStream;
+begin
+  ForceDirectories(ExtractFilePath(TestDir + Name));
+  Stream := TFileStream.Create(TestDir + Name, fmCreate);
+  try
+    if Content <> '' then
+      Stream.WriteBuffer(Content[1], Length(Content));
+  finally
+    Stream.Free;
+  end;
+end;
+
+procedure TestPaths;
+begin
+  WriteFile('Folder/File.txt', 'x');
+  Check(Path(TestDir + 'Folder').Exists(), 'a folder exists');
+  Check(Path(TestDir + 'Folder').IsDirectory(), 'a folder is a folder');
+  Check(not Path(TestDir + 'Folder').IsFile(), 'a folder is no file');
+  Check(Path(TestDir + 'Folder/File.txt').IsFile(), 'a file is a file');
+  Check(not Path(TestDir + 'Folder/File.txt').IsDirectory(), 'a file is no folder');
+  Check(not Path(TestDir + 'missing').Exists(), 'a missing file does not exist');
+
+  Check(Path('/a/b/').Equals(Path('/a/b')), 'the last delimiter is ignored');
+  Check(Path('/a/B').Equals(Path('/a/b'), true), 'names that differ in case are equal on request');
+  Check(Path('/a/'#$C3#$84).Equals(Path('/a/'#$C3#$A4), true), 'also with umlauts');
+  Check(Path('/a/B').Equals(Path('/a/b')) <> FileSystem.IsCaseSensitive(), 'the file system decides by default');
+  Check(not Path('/a/b').Equals(Path('/a/c'), true), 'different names are different');
+
+  WriteFile(#$C3#$84'ffin/Na'#$C3#$AF've.txt', 'x');
+  Check(Path(TestDir + #$C3#$84'ffin/Na'#$C3#$AF've.txt').IsFile(), 'non-ASCII names');
+  if FileSystem.IsCaseSensitive() then
+    CheckEquals(TestDir + #$C3#$84'ffin/Na'#$C3#$AF've.txt',
+      Path(TestDir + #$C3#$A4'FFIN/NA'#$C3#$8F'VE.TXT').AdjustCase(true).ToUTF8(),
+      'the name on the disk is found');
+end;
+
+function LoadSong(const Name: string): TSong;
+begin
+  Result := TSong.Create(Path(TestDir + Name));
+  if not Result.Analyse() then
+    FreeAndNil(Result);
+end;
+
+const
+  SONG_NOTES =
+    '#BPM:300'#10'#GAP:1000'#10 +
+    ': 0 4 0 la'#10': 4 4 2  la'#10'- 10'#10'* 12 4 4 la'#10'E'#10;
+
+procedure TestSongs;
+var
+  Song, Other: TSong;
+begin
+  WriteFile('Songs/A/Tone.mp3', 'x');
+  WriteFile('Songs/A/Media/Clip.mp4', 'x');
+  WriteFile('Songs/A/Cover [CO].jpg', 'x');
+  WriteFile('Songs/A/song.txt',
+    '#TITLE:Tone'#10'#ARTIST:Test'#10'#MP3:TONE.MP3'#10'#COVER:cover [co].JPG'#10 +
+    '#VIDEO:media\clip.MP4'#10 + SONG_NOTES);
+  Song := LoadSong('Songs/A/song.txt');
+  Check(Song <> nil, 'a song with file names in the wrong case is loaded');
+  if Song <> nil then
+  begin
+    Check(Song.Path.Append(Song.Mp3).IsFile(), 'its audio file is found');
+    Check(Song.Path.Append(Song.Cover).IsFile(), 'its cover is found');
+    Check(Song.Path.Append(Song.Video).IsFile(), 'its video in a sub-folder is found');
+    // MD5 of all lines after the header without line breaks
+    CheckEquals('ec3da310684305d623b55b9dcae2a934', Song.MD5, 'the digest is the same on all systems');
+  end;
+
+  // Windows line breaks and an old encoding
+  WriteFile('Songs/B/T'#$C3#$B6'ne.mp3', 'x');
+  WriteFile('Songs/B/song.txt', StringReplace(
+    '#ENCODING:CP1252'#10'#TITLE:T'#$F6'ne'#10'#ARTIST:Test'#10'#MP3:T'#$F6'ne.mp3'#10 +
+    SONG_NOTES, #10, #13#10, [rfReplaceAll]));
+  Other := LoadSong('Songs/B/song.txt');
+  Check(Other <> nil, 'a song in an old encoding is loaded');
+  if Other <> nil then
+  begin
+    CheckEquals('T'#$C3#$B6'ne', Other.Title, 'its title is converted');
+    if Song <> nil then
+      CheckEquals(Song.MD5, Other.MD5, 'the line breaks do not matter for the digest');
+  end;
+  Song.Free;
+  Other.Free;
+
+  WriteFile('Songs/C/song.txt', '#TITLE:Tone'#10'#ARTIST:Test'#10'#MP3:none.mp3'#10 + SONG_NOTES);
+  Song := LoadSong('Songs/C/song.txt');
+  Check(Song = nil, 'a song without audio file is rejected');
+  Song.Free;
+end;
+
+procedure TestCharacters;
+var
+  Text: UTF8String;
+begin
+  Text := UTF8Encode(WideString(WideChar($E4)) + 'b');
+  Check(IsAlphaChar(UCS4Char($E4)), 'an umlaut is a letter');
+  Check(IsAlphaChar(UCS4Char($416)), 'a Cyrillic letter is a letter');
+  Check(not IsAlphaChar(UCS4Char(Ord('1'))), 'a digit is no letter');
+  CheckEquals(#$C3#$84'B', UTF8UpperCase(Text), 'upper case of umlauts');
+end;
+
+{$IFDEF UNIX}
+type
+  PImageData = ^TImageData;
+  TImageData = array[0..MaxInt - 1] of byte;
+
+function Pixel(Image: PIplImage; X, Y, Channel: integer): integer;
+begin
+  Result := PImageData(Image^.imageData)^[Y * Image^.widthStep + X * Image^.nChannels + Channel];
+end;
+
+// checks the library and the way structures are passed to it
+procedure TestWebcamLibrary;
+var
+  Image, Gray, Copy: PIplImage;
+  Capture: PCvCapture;
+  I: integer;
+begin
+  if not Assigned(cvCreateImage) then
+  begin
+    WriteLn('skipped webcam library (not built)');
+    Check(GetEnvironmentVariable('REQUIRE_WEBCAM') = '', 'the webcam library is available');
+    Exit;
+  end;
+
+  Image := cvCreateImage(CvSizeV(5, 3), 8, 3);
+  Check((Image <> nil) and (Image^.width = 5) and (Image^.height = 3) and
+        (Image^.nChannels = 3) and (Image^.widthStep = 16), 'webcam: size of an image');
+  for I := 0 to 4 do
+    PImageData(Image^.imageData)^[Image^.widthStep + I * 3] := 10 * I; // blue, second row
+
+  cvAddS(Image, CV_RGB(3, 2, 1), Image);
+  Check((Pixel(Image, 2, 1, 0) = 21) and (Pixel(Image, 2, 1, 1) = 2) and
+        (Pixel(Image, 2, 1, 2) = 3), 'webcam: brightness');
+
+  cvFlip(Image, nil, 1);
+  Check((Pixel(Image, 0, 1, 0) = 41) and (Pixel(Image, 4, 1, 0) = 1), 'webcam: mirror');
+
+  Copy := cvCloneImage(Image);
+  cvNot(Copy, Copy);
+  Check(Pixel(Copy, 0, 1, 0) = 255 - 41, 'webcam: negative');
+  Check(Pixel(Image, 0, 1, 0) = 41, 'webcam: a clone is independent');
+
+  Gray := cvCreateImage(CvSizeV(5, 3), 8, 1);
+  cvCvtColor(Copy, Gray, CV_BGR2GRAY);
+  Check(Pixel(Gray, 0, 0, 0) in [250..254], 'webcam: gray');
+  cvThreshold(Gray, Gray, 60, 100, 3);
+  cvCanny(Gray, Gray, 70, 70, 3);
+  cvEqualizeHist(Gray, Gray);
+  cvDilate(Image, Image, nil, 2);
+  Check(Pixel(Image, 2, 0, 0) = 41, 'webcam: dilate');
+  cvErode(Image, Image, nil, 2);
+  cvSmooth(Image, Image, CV_BLUR, 11, 11);
+  // the wrong number of channels must not crash
+  cvCvtColor(Gray, Image, CV_BGR2GRAY);
+
+  cvReleaseImage(@Image);
+  cvReleaseImage(@Gray);
+  cvReleaseImage(@Copy);
+  Check((Image = nil) and (Gray = nil) and (Copy = nil), 'webcam: images are released');
+
+  Capture := cvCreateCameraCapture(63);
+  Check(Capture = nil, 'webcam: a missing camera is no error');
+  Check(cvQueryFrame(nil) = nil, 'webcam: no frame without a camera');
+end;
+{$ENDIF}
+
+begin
+  TestDir := IncludeTrailingPathDelimiter(GetTempDir(false)) +
+             'worldparty-tests-' + IntToStr(GetProcessID) + PathDelim;
+  Platform.Init;
+  Params := TCMDParams.Create;
+  Log := TLog.Create;
+  Log.SetLogFileLevel(0);
+  Ini := TIni.Create;
+  DefaultFormatSettings.DecimalSeparator := '.';
+  try
+    TestPaths;
+    TestSongs;
+    TestCharacters;
+    {$IFDEF UNIX}
+    TestWebcamLibrary;
+    {$ENDIF}
+  except
+    on E: Exception do
+      Check(false, 'exception ' + E.ClassName + ': ' + E.Message);
+  end;
+  WriteLn(Failures, ' failed');
+  if Failures > 0 then
+    Halt(1);
+end.
