@@ -177,6 +177,12 @@ all="sdl2 libwebp sdl2_image freetype lua dav1d ffmpeg opencv projectm"
 mkdir -p "$PREFIX/lib/pkgconfig" "$PREFIX/include"
 for library in ${*:-$all}; do
   echo "=== $library"
-  ("build_$library" > "$WORK-$library.log" 2>&1) || { tail -60 "$WORK-$library.log"; exit 1; }
+  # not "(...) || ...", this would switch off "set -e" inside: a wrong checksum
+  # or a failed step has to stop the script
+  set +e
+  (set -e; "build_$library") > "$WORK-$library.log" 2>&1
+  result=$?
+  set -e
+  [ $result = 0 ] || { tail -60 "$WORK-$library.log"; exit 1; }
   rm -f "$WORK-$library.log"
 done
