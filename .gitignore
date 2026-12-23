@@ -55,3 +55,5 @@ ppaslink.sh
 #linux
 *.snap
 *.deb
+/dists/output/
+__pycache__/
