@@ -470,7 +470,9 @@ begin
     fpChmod(Folder, $16D {octal 555});
     Check(AcquireMarksLock(Path(Folder + 'new.lock'), First) = mlrUnavailable, 'lock: read-only folder');
     fpChmod(Folder, $1ED {octal 755});
-  end;
+  end
+  else
+    WriteLn('skipped lock: files and folders without permissions (started as root)');
   {$ENDIF}
 end;
 

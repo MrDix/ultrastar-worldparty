@@ -191,7 +191,7 @@ jobs:
             -name 'WorldParty*' -exec head -c 60000 {} + || true
           sudo DevToolsSecurity -enable || true
           for mode in "" "--visualization --microphone"; do
-            python3 tests/smoke_test.py dists/output/${{ matrix.executable }} smoke-test-debugger \
+            python3 tests/smoke_test.py dists/output/${{ matrix.executable }} "smoke-test-debugger${mode:+-2}" \
               --songs songs $mode --debugger \
               dists/output/WorldParty.dSYM/Contents/Resources/DWARF/WorldParty || true
           done

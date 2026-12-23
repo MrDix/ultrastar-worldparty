@@ -114,8 +114,8 @@ plays a generated song in the real game (menu, song selection, singing with
 video, jumping between lines, comment dialog, score) and checks the files
 the game has written. With `--microphone` it sings into a simulated microphone
 and checks the saved score. The executable must not be in a writable folder
-with the game files (portable use), and the output folder has to be new or from
-an earlier test. `tests/make_test_song.py` only creates the song.
+with the game files (portable use), and the output folder must not exist yet.
+`tests/make_test_song.py` only creates the song.
 
 ### Libraries in the packages for Linux and macOS
 

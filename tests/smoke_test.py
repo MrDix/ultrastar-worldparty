@@ -16,7 +16,8 @@ For Linux and macOS. Needs a display (a virtual one is enough) and a C
 compiler, no sound card. The song is created with make_test_song.py, which
 needs the ffmpeg command line tool, or taken from the given folder. The game
 runs with an empty home folder, so an existing configuration is not touched.
-The screenshots and log files stay in the output folder.
+The screenshots and log files stay in the output folder, which must not exist
+before the test.
 """
 import argparse
 import array
@@ -31,7 +32,6 @@ import sys
 
 TESTS = os.path.dirname(os.path.abspath(__file__))
 MAC = sys.platform == "darwin"
-MARKER = "smoke-test-output"
 CONFIG = """[General]
 Players=1
 Language=English
@@ -128,16 +128,11 @@ def main():
                  "scores in " + folder + ", as this folder is writable. Use a "
                  "package, or make the folder read-only (chmod -R a-w) and do "
                  "not run the test as root.")
-    # only the output of an earlier test is deleted
-    marker = os.path.join(output, MARKER)
-    if os.path.isfile(marker):
-        shutil.rmtree(output)
-    elif os.path.lexists(output) and not (os.path.isdir(output) and
-                                          not os.listdir(output)):
-        sys.exit(output + " exists and is not the output of an earlier test. "
-                 "Use a new folder.")
-    os.makedirs(output, exist_ok=True)
-    open(marker, "w").close()
+    # nothing is ever deleted there, also not the output of an earlier test
+    try:
+        os.makedirs(output)
+    except FileExistsError:
+        sys.exit(output + " exists. Use a new folder.")
     home = os.path.join(output, "Höme Földer")
     if MAC:
         data = os.path.join(home, "Library/Application Support/UltraStar WorldParty")
