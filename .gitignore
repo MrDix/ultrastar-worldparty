@@ -27,6 +27,8 @@ ppaslink.sh
 /src/**/*.bdsproj
 /src/**/*.identcache
 /src/config-linux.inc
+/src/config-freebsd.inc
+/src/config-darwin.inc
 /src/paths.inc
 /src/*.lps
 /src/WorldParty.res
@@ -47,6 +49,7 @@ ppaslink.sh
 /game/*.db
 /game/*.log
 /game/WorldParty*
+/game/libworldparty-webcam.*
 /game/webs/*
 
 #linux

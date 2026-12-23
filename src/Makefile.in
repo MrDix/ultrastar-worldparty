@@ -121,8 +121,8 @@ PFLAGS_EXTRA   += @PFLAGS_EXTRA@
 # - The stack check (-Ct) might not work with enabled threading
 # - Do we need -Coi?
 PFLAGS_BASE_DEFAULT    := -Si -Sg -Sc -v0Binwe
-PFLAGS_DEBUG_DEFAULT   := -Xs -g -gl -dDEBUG_MODE
-PFLAGS_RELEASE_DEFAULT := -Xs -O4
+PFLAGS_DEBUG_DEFAULT   := -Xs- -g -gl -Criot -dDEBUG_MODE
+PFLAGS_RELEASE_DEFAULT := -Xs- -O2 -gl
 PFLAGS_EXTRA_DEFAULT   :=
 
 # Debug/Release mode flags
@@ -150,7 +150,7 @@ ifneq ($(linkflags),)
 PLINKFLAGS := -k"$(linkflags)"
 endif
 
-PFLAGS_ALL = $(PFLAGS) $(PDEFINES) $(PLINKFLAGS) $(PINC_FLAGS) $(PUNIT_FLAGS) $(PCUNIT_FLAGS)
+PFLAGS_ALL = $(PFLAGS) $(PDEFINES) $(PLINKFLAGS) $(PLDFLAGS) $(PINC_FLAGS) $(PUNIT_FLAGS) $(PCUNIT_FLAGS)
 
 #################################################
 # USDXWP project config
@@ -257,6 +257,26 @@ $(USDXWP_BIN): $(USDXWP_PROJ) $(STATIC_LIBS) $(SRC_FILES)
 	$(MKDIR) "$(PCUNIT_DIR)"
 	$(MAKE) create-pathinfo
 	$(PPC) $(strip $(PFLAGS_ALL)) -o$@ $(USDXWP_PROJ)
+
+#################################################
+# tests
+#################################################
+
+TEST_SRC := $(top_srcdir)/tests/UnitTests.pas
+TEST_DIR := $(USDXWP_BUILD_DIR)/tests
+
+# Uses the units compiled for the game. The compiler looks for some of them
+# with lower case names if there is no source file.
+.PHONY: check
+check: build
+	$(RM_REC) "$(TEST_DIR)"
+	$(MKDIR) "$(TEST_DIR)"
+	@for file in $(PCUNIT_DIR)/*.ppu $(PCUNIT_DIR)/*.o; do \
+	  cp "$$file" "$(TEST_DIR)/`basename "$$file" | tr A-Z a-z`"; \
+	done
+	$(PPC) $(strip $(PFLAGS_ALL)) -Fu$(TEST_DIR) -FU$(TEST_DIR) -o$(TEST_DIR)/UnitTests $(TEST_SRC)
+	-cp $(USDXWP_GAME_DIR)/libworldparty-webcam.* "$(TEST_DIR)"
+	$(TEST_DIR)/UnitTests
 
 #################################################
 # clean-up
