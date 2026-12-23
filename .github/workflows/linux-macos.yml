@@ -1,0 +1,166 @@
+name: Linux and macOS
+
+on:
+  push:
+    branches:
+      - alfa
+      - feat/linux-macos
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test_song:
+    name: Create test song
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          python3 tests/make_test_song.py songs --name "Käräoke - Tëst Söng" --wrong-case
+          tar cf songs.tar songs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-song
+          path: songs.tar
+
+  package:
+    name: ${{ matrix.name }}
+    needs: test_song
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # the oldest system decides where the packages run (glibc 2.35)
+          - name: Linux x86_64
+            os: ubuntu-22.04
+            script: dists/linux/package.sh
+            executable: WorldParty-linux-*.AppImage
+          - name: macOS arm64
+            os: macos-latest
+            script: dists/macos/package.sh
+            executable: WorldParty.app/Contents/MacOS/WorldParty
+          - name: macOS x86_64
+            os: macos-15-intel
+            script: dists/macos/package.sh
+            executable: WorldParty.app/Contents/MacOS/WorldParty
+    env:
+      DEPS: ${{ github.workspace }}/dists/output/deps
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine version
+        run: echo "VERSION=$(cat VERSION)-$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+
+      - name: Install build tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            fpc autoconf automake libtool pkg-config cmake meson ninja-build nasm \
+            patchelf squashfs-tools xvfb libgl1-mesa-dri libfuse2 \
+            libsqlite3-dev zlib1g-dev libgl-dev libglu1-mesa-dev libegl-dev libgles-dev \
+            libx11-dev libxext-dev libxcursor-dev libxi-dev libxfixes-dev \
+            libxrandr-dev libxss-dev libxkbcommon-dev libwayland-dev \
+            wayland-protocols libdecor-0-dev libglm-dev libdrm-dev libgbm-dev \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libjack-jackd2-dev \
+            libdbus-1-dev libudev-dev
+
+      # the official compiler, the package manager would build it on x86_64
+      - name: Cache FPC installer (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/cache@v4
+        with:
+          path: fpc.dmg
+          key: fpc-3.2.2-intelarm64-macosx
+
+      - name: Install build tools (macOS)
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+        run: |
+          [ -f fpc.dmg ] || curl -fsSL --retry 5 -o fpc.dmg \
+            https://downloads.freepascal.org/fpc/dist/3.2.2/i386-macosx/fpc-3.2.2.intelarm64-macosx.dmg
+          echo "05d4510c8c887e3c68de20272abf62171aa5b2ef1eba6bce25e4c0bc41ba8b7d  fpc.dmg" | shasum -a 256 -c -
+          hdiutil attach -nobrowse -mountpoint /tmp/fpc fpc.dmg
+          sudo installer -pkg /tmp/fpc/*.mpkg -target /
+          hdiutil detach /tmp/fpc
+          echo /usr/local/bin >> "$GITHUB_PATH"
+          for tool in autoconf automake libtool nasm glm; do
+            brew list "$tool" >/dev/null 2>&1 || brew install "$tool"
+          done
+          python3 -m venv "$RUNNER_TEMP/meson"
+          "$RUNNER_TEMP/meson/bin/pip" install meson==1.7.0
+          echo "$RUNNER_TEMP/meson/bin" >> "$GITHUB_PATH"
+
+      - name: Cache libraries
+        id: deps
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.DEPS }}
+          key: deps-${{ matrix.os }}-${{ hashFiles('dists/build-deps.sh', 'dists/patches/*') }}
+
+      - name: Build libraries
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: dists/build-deps.sh "$DEPS"
+
+      # also if a later step fails
+      - name: Save libraries
+        if: steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.DEPS }}
+          key: ${{ steps.deps.outputs.cache-primary-key }}
+
+      - name: Build the game, run the unit tests and create the package
+        id: package
+        run: ${{ matrix.script }} "$DEPS"
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: WorldParty-${{ matrix.name }}-${{ env.VERSION }}
+          path: |
+            dists/output/*.AppImage
+            dists/output/*.tar.gz
+            dists/output/*.dmg
+          if-no-files-found: error
+
+      - name: Get test song
+        uses: actions/download-artifact@v4
+        with:
+          name: test-song
+
+      - name: Play a song
+        run: |
+          tar xf songs.tar
+          sudo chmod -R a-w dists/output/WorldParty* || true
+          ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1280x720x24"' || '' }} \
+            python3 tests/smoke_test.py dists/output/${{ matrix.executable }} smoke-test --songs songs
+
+      - name: Play a song with visualization
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        run: |
+          ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1280x720x24"' || '' }} \
+            python3 tests/smoke_test.py dists/output/${{ matrix.executable }} smoke-test-visualization --songs songs --visualization
+
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-test-${{ matrix.name }}
+          path: |
+            smoke-test*/screenshot*
+            smoke-test*/*.txt
+            smoke-test*/*.log
+          if-no-files-found: warn
