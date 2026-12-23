@@ -811,10 +811,8 @@ begin
 end;
 
 function TPathImpl.Equals(const Other: IPath; IgnoreCase: boolean): boolean;
-{$IFNDEF UNIX}
 var
   SelfPath, OtherPath: UTF8String;
-{$ENDIF}
 begin
 {$IFDEF UNIX}
   (*
@@ -824,7 +822,12 @@ begin
     files might not be normalized. However, the previous code (see below in
     ELSE ifdef) doesn't handle that either. So it should be fine.
   *)
-  Result := CompareStr(Self.ToNative(), Other.ToNative()) = 0;
+  SelfPath := Self.RemovePathDelim().ToUTF8();
+  OtherPath := Other.RemovePathDelim().ToUTF8();
+  if FileSystem.IsCaseSensitive() and not IgnoreCase then
+    Result := (CompareStr(SelfPath, OtherPath) = 0)
+  else
+    Result := (UTF8CompareText(SelfPath, OtherPath) = 0);
 {$ELSE}
   SelfPath := Self.GetAbsolutePath().RemovePathDelim().ToUTF8();
   OtherPath := Other.GetAbsolutePath().RemovePathDelim().ToUTF8();
@@ -943,7 +946,7 @@ begin
   begin
     SearchInfo := FileIter.Next();
     PathFound := SearchInfo.Name;
-    if (CompareText(LocalName.ToUTF8, PathFound.ToUTF8) = 0) then
+    if (UTF8CompareText(LocalName.ToUTF8, PathFound.ToUTF8) = 0) then
     begin
       if (AdjustedParent <> nil) then
         Result := AdjustedParent.Append(PathFound)
@@ -1013,22 +1016,13 @@ end;
 
 function TPathImpl.Exists(): boolean;
 begin
-  // note the different specifications of FileExists() on Win32 <> Unix
-  {$IFDEF MSWINDOWS}
+  // Note: FileExists() returns false for directories on all platforms
   Result := IsFile() or IsDirectory();
-  {$ELSE}
-  Result := FileSystem.FileExists(Self);
-  {$ENDIF}
 end;
 
 function TPathImpl.IsFile(): boolean;
 begin
-  // note the different specifications of FileExists() on Win32 <> Unix
-  {$IFDEF MSWINDOWS}
-  Result:= FileSystem.FileExists(Self);
-  {$ELSE}
-  Result := Exists() and not IsDirectory();
-  {$ENDIF}
+  Result := FileSystem.FileExists(Self);
 end;
 
 function TPathImpl.IsDirectory(): boolean;

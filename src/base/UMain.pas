@@ -264,7 +264,6 @@ begin
 
     Log.LogStatus('Finalize Media', 'Finalization');
     FinalizeMedia();
-    UWebcam.Webcam.Release();
     FinalizeJoyStick;
 
     Log.LogStatus('Uninitialize 3D', 'Finalization');
@@ -367,7 +366,7 @@ var
   SimKey: LongWord;
   mouseDown: boolean;
   mouseBtn:  integer;
-  mouseX, mouseY: ^Integer;
+  mouseX, mouseY: Integer;
   KeepGoing: boolean;
   SuppressKey: boolean;
   UpdateMouse: boolean;
@@ -422,8 +421,8 @@ begin
               // some menu buttons require proper mouse location for trying to
               // react to mouse wheel navigation simulation (see UMenu.ParseMouse)
               SDL_GetMouseState(@mouseX, @mouseY);
-              Event.button.x := longint(mouseX);
-              Event.button.y := longint(mouseY);
+              Event.button.x := mouseX;
+              Event.button.y := mouseY;
             end;
           end;
 
@@ -610,8 +609,8 @@ begin
     // the next tick will poll the motion event and handle it just like a real input
     SDL_GetMouseState(@mouseX, @mouseY);
     SimEvent.user.type_ := SDL_MOUSEMOTION;
-    SimEvent.button.x := longint(mouseX^);
-    SimEvent.button.y := longint(mouseY^);
+    SimEvent.button.x := mouseX;
+    SimEvent.button.y := mouseY;
     SDL_PushEvent(@SimEvent);
   end;
 end;

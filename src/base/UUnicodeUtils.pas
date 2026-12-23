@@ -31,6 +31,8 @@ interface
 uses
 {$IFDEF MSWINDOWS}
   Windows,
+{$ELSE}
+  Character,
 {$ENDIF}
   StrUtils,
   SysUtils;
@@ -43,8 +45,7 @@ type
 {**
  * Returns true if the system uses UTF-8 as default string type
  * (filesystem or API calls).
- * This is always true on Mac OS X and always false on Win32. On Unix it depends
- * on the LC_CTYPE setting.
+ * This is always false on Win32 and always true on all other systems.
  * Do not use AnsiToUTF8() or UTF8ToAnsi() if this function returns true.
  *}
 function IsNativeUTF8(): boolean;
@@ -187,34 +188,21 @@ function WideStringReplaceChar(const text: WideString; search, rep: WideChar): W
 
 implementation
 
-{$IFDEF UNIX}
-{$IFNDEF DARWIN}
-const
-  LC_CTYPE = 0;
-
-function setlocale(category: integer; locale: PChar): PChar; cdecl; external 'c';
-{$ENDIF}
-{$ENDIF}
-
 var
   NativeUTF8: boolean;
 
 procedure InitUnicodeUtils();
-{$IFDEF UNIX}
-{$IFNDEF DARWIN}
-var
-  localeName: PChar;
-{$ENDIF}
-{$ENDIF}
 begin
-  {$IF Defined(DARWIN)}
-    NativeUTF8 := true;
-  {$ELSEIF Defined(MSWindows)}
+  {$IF Defined(MSWindows)}
     NativeUTF8 := false;
   {$ELSEIF Defined(UNIX)}
-    // check if locale name contains UTF8 or UTF-8
-    localeName := setlocale(LC_CTYPE, nil);
-    NativeUTF8 := Pos('UTF8', UpperCase(AnsiReplaceStr(localeName, '-', ''))) > 0;
+    // File names are UTF-8 on every current system. The locale does not tell:
+    // it is "C" if the game is started without one (e.g. from the Finder, by a
+    // service or in a container). Non-ASCII names would be damaged in this case.
+    NativeUTF8 := true;
+    SetMultiByteConversionCodePage(CP_UTF8);
+    SetMultiByteFileSystemCodePage(CP_UTF8);
+    SetMultiByteRTLFileSystemCodePage(CP_UTF8);
   {$ELSE}
     raise Exception.Create('Unknown system');
   {$IFEND}
@@ -230,18 +218,7 @@ begin
   {$IFDEF MSWINDOWS}
     Result := IsCharAlphaW(ch);
   {$ELSE}
-    // TODO: add chars > 255 (or replace with libxml2 functions?)
-    case ch of
-      'A'..'Z',  // A-Z
-      'a'..'z',  // a-z
-      #170,#181,#186,
-      #192..#214,
-      #216..#246,
-      #248..#255:
-        Result := true;
-      else
-        Result := false;
-    end;
+    Result := TCharacter.IsLetter(ch);
   {$ENDIF}
 end;
 
@@ -482,7 +459,12 @@ end;
 
 function UTF8CompareText(const S1, S2: UTF8String): integer;
 begin
+  // via WideStringUpperCase to be independent of the locale
+  {$IFDEF UNIX}
+  Result := WideCompareStr(WideStringUpperCase(UTF8Decode(S1)), WideStringUpperCase(UTF8Decode(S2)));
+  {$ELSE}
   Result := WideCompareText(UTF8Decode(S1), UTF8Decode(S2));
+  {$ENDIF}
 end;
 
 function UTF8StartsStr(const SubText, Text: UTF8String): boolean;
@@ -624,7 +606,12 @@ begin
 
   {.$IFNDEF DARWIN}
   {.$IFDEF NOIGNORE}
+    // the functions of the C library know ASCII only if no locale is set
+    {$IFDEF UNIX}
+    Result := TCharacter.ToUpper(str)
+    {$ELSE}
     Result := WideUpperCase(str)
+    {$ENDIF}
   {.$ELSE}
     //Result := UTF8Decode(UpperCase(UTF8Encode(str)));
   {.$ENDIF}
@@ -642,7 +629,11 @@ end;
 function WideStringLowerCase(const str: WideString): WideString;
 begin
   // see WideStringUpperCase
+  {$IFDEF UNIX}
+  Result := TCharacter.ToLower(str)
+  {$ELSE}
   Result := WideLowerCase(str)
+  {$ENDIF}
 end;
 
 function WideStringReplaceChar(const text: WideString; search, rep: WideChar): WideString;

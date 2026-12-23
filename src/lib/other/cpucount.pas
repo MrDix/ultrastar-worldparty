@@ -18,7 +18,7 @@ uses ctypes, sysctl;
 {$IFDEF Linux}
 uses ctypes;
 
-const _SC_NPROCESSORS_ONLN = 83;
+const _SC_NPROCESSORS_ONLN = 84;
 function sysconf(i: cint): clong; cdecl; external name 'sysconf';
 {$ENDIF}
 
@@ -54,13 +54,13 @@ end;
 {$ELSEIF defined(freebsd) or defined(darwin)}
 var
   mib: array[0..1] of cint;
-  len: cint;
+  len: csize_t;
   t: cint;
 begin
   mib[0] := CTL_HW;
   mib[1] := HW_NCPU;
   len := sizeof(t);
-  fpsysctl(pchar(@mib), 2, @t, @len, Nil, 0);
+  fpsysctl(@mib, 2, @t, @len, Nil, 0);
   Result:=t;
 end;
 {$ELSEIF defined(linux)}

@@ -36,7 +36,6 @@ uses
   {$ELSE}
     baseunix,
     cthreads,
-    cmem,
     {$IFNDEF DARWIN}
     syscall,
     {$ENDIF}

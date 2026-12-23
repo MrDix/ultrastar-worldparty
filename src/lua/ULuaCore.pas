@@ -472,7 +472,10 @@ procedure TLuaCore.PrepareState(L: Plua_State);
 begin
   // load basic lib functionality
   lual_openLibs(L);
+{$IF LUA_VERSION_NUM < 502}
+  // Note: the stack is empty at this point, newer versions do not tolerate this
   lua_pop(L,1);
+{$IFEND}
 
   // get package.searchers (former package.loaders) table
   lua_getglobal (L, PChar('package'));

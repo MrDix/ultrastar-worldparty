@@ -41,7 +41,7 @@ uses
   {$IFDEF WINDOWS}
   Windows, ShellAPI,
   {$ENDIF}
-  {$IFDEF LINUX}
+  {$IFDEF UNIX}
   BaseUnix,
   {$ENDIF}
   SysUtils;
@@ -56,6 +56,7 @@ type
     procedure RestartApplication; virtual;
 
     function GetLogPath:        IPath; virtual; abstract;
+    function GetMusicPath:      IPath; virtual;
     function GetGameSharedPath: IPath; virtual; abstract;
     function GetGameUserPath:   IPath; virtual; abstract;
   end;
@@ -105,16 +106,54 @@ begin
   System.Halt;
 end;
 
+{$IFDEF UNIX}
+(**
+ * Starts the game again in a new process. No shell is involved, so the path
+ * and the parameters may contain any character.
+ *)
+procedure RestartProcess();
+var
+  Args: array of PAnsiChar;
+  ExecName: AnsiString;
+  I: integer;
+begin
+  ExecName := ParamStr(0);
+  SetLength(Args, argc + 1);
+  Args[0] := PAnsiChar(ExecName);
+  for I := 1 to argc - 1 do
+    Args[I] := argv[I];
+  Args[argc] := nil;
+
+  if (fpFork() <> 0) then
+    Exit;
+  // child process: do not inherit files, sockets and devices of the old one.
+  // Only system calls are allowed here as other threads do not exist anymore.
+  for I := 3 to 255 do
+    fpClose(I);
+  fpSetsid();
+  fpExecv(PAnsiChar(ExecName), @Args[0]);
+  fpExit(127);
+end;
+{$ENDIF}
+
 procedure TPlatform.RestartApplication;
 begin
   {$IFDEF WINDOWS}
     ShellExecute(0, nil, PChar(ParamStr(0)), nil, nil, SW_SHOWNORMAL);
     System.Halt(0);
   {$ENDIF}
-  {$IFDEF LINUX}
-    fpSystem(ParamStr(0) + ' &');
+  {$IFDEF UNIX}
+    RestartProcess();
     System.Halt(0);
   {$ENDIF}
+end;
+
+(**
+ * Folder for songs outside of the game folders, unset if there is none
+ *)
+function TPlatform.GetMusicPath: IPath;
+begin
+  Result := PATH_NONE;
 end;
 
 {**

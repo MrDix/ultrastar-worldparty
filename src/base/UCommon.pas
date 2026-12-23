@@ -414,7 +414,8 @@ var
  *)
 procedure _ConsoleWriteLn(const aString: string); {$IFDEF HasInline}inline;{$ENDIF}
 begin
-  Log.LogConsole(aString);
+  if (Log <> nil) then
+    Log.LogConsole(aString);
   {$IFDEF MSWINDOWS}
   // sanity check to avoid crashes with writeln()
   if IsConsole and HasConsole then
@@ -516,9 +517,8 @@ begin
 end;
 
 procedure ShowMessage(const msg: String; msgType: TMessageType);
-{$IFDEF MSWINDOWS}
-var Flags: cardinal;
-{$ENDIF}
+var
+  Flags: cardinal;
 begin
 {$IF Defined(MSWINDOWS)}
   case msgType of
@@ -529,6 +529,14 @@ begin
   MessageBox(0, PChar(msg), PChar(USWPVersionStr()), Flags);
 {$ELSE}
   ConsoleWriteln(msg);
+  // the console is not visible if the game is started from the desktop.
+  // SDL does not need to be initialized for a message box.
+  case msgType of
+    mtInfo:  Flags := SDL_MESSAGEBOX_INFORMATION;
+    mtError: Flags := SDL_MESSAGEBOX_ERROR;
+    else     Flags := SDL_MESSAGEBOX_WARNING;
+  end;
+  SDL_ShowSimpleMessageBox(Flags, PAnsiChar(USWPVersionStr()), PAnsiChar(msg), nil);
 {$IFEND}
 end;
 

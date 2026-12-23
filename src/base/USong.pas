@@ -323,6 +323,10 @@ end;
 function TSong.DecodeFilename(Filename: RawByteString): IPath;
 begin
   Result := UPath.Path(DecodeStringUTF8(Filename, Encoding));
+  // Many songs were made on systems that ignore the case of file names, so the
+  // names in the song file might differ from those on the disk.
+  if FileSystem.IsCaseSensitive() and Result.IsSet() and not Result.IsAbsolute() then
+    Result := Self.Path.Append(Result).AdjustCase(true).GetRelativePath(Self.Path.AppendPathDelim());
 end;
 
 type
@@ -584,12 +588,7 @@ begin
     Exit;
   end;
 
-  //TODO idk why do it only in windows
-  {$IFDEF MSWINDOWS}
-    Self.MD5 := MD5Print(MD5String(Self.MD5));
-  {$ELSE}
-    Self.MD5 := 'unknown';
-  {$ENDIF}
+  Self.MD5 := MD5Print(MD5String(Self.MD5));
   Result := true;
 end;
 
