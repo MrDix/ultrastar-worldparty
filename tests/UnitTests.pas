@@ -104,6 +104,7 @@ end;
 procedure TestPaths;
 var
   Same: boolean;
+  Found: IPath;
 begin
   WriteFile('Folder/File.txt', 'x');
   Check(Path(TestDir + 'Folder').Exists(), 'a folder exists');
@@ -145,10 +146,11 @@ begin
 
   WriteFile(#$C3#$84'ffin/Na'#$C3#$AF've.txt', 'x');
   Check(Path(TestDir + #$C3#$84'ffin/Na'#$C3#$AF've.txt').IsFile(), 'non-ASCII names');
-  if FileSystem.IsCaseSensitive() then
-    CheckEquals(TestDir + #$C3#$84'ffin/Na'#$C3#$AF've.txt',
-      Path(TestDir + #$C3#$A4'FFIN/NA'#$C3#$8F'VE.TXT').AdjustCase(true).ToUTF8(),
-      'the name on the disk is found');
+  Found := Path(TestDir + #$C3#$A4'FFIN/NA'#$C3#$8F'VE.TXT').AdjustCase(true);
+  Check(Found.IsFile(), 'a file is found if the case of its name differs');
+  // a name that is valid already is not changed (volumes that ignore the case)
+  if FileSystem.IsCaseSensitive() and not Same then
+    CheckEquals(TestDir + #$C3#$84'ffin/Na'#$C3#$AF've.txt', Found.ToUTF8(), 'the name on the disk is found');
 end;
 
 function LoadSong(const Name: string): TSong;
