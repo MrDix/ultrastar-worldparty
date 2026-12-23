@@ -59,6 +59,10 @@ bundle_libs "$CONTENTS/Frameworks/libworldparty-webcam.dylib"
 
 "$ROOT/dists/copy-licenses.sh" "$PREFIX" "$CONTENTS/Resources/library-licenses"
 
+# debug information for backtraces with line numbers, not part of the package
+dsymutil -o "$OUTPUT/WorldParty.dSYM" "$ROOT/game/WorldParty" ||
+  echo "no debug information" >&2
+
 # the signature has to be the last change; processors by Apple need one
 strip -x "$CONTENTS/MacOS/WorldParty" "$CONTENTS"/Frameworks/*.dylib
 codesign --force --sign "${SIGN_IDENTITY:--}" "$CONTENTS"/Frameworks/*.dylib

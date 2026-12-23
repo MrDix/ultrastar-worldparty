@@ -24,8 +24,10 @@ Visit our [Wiki](https://github.com/ultrastares/ultrastar-worldparty/wiki) to ge
 
 ## Installing and starting
 
-The packages are built by the CI of this repository (artifacts of the
-workflow runs **Build** and **Linux and macOS**).
+The packages are built by the CI of this repository, as artifacts of the
+workflow runs **Build** and **Linux and macOS**. Take them from the latest
+successful run of the branch `alfa`. The runs of pull requests contain
+proposed changes that nobody has checked yet.
 
 | System | Package | Start |
 |---|---|---|
@@ -38,7 +40,7 @@ workflow runs **Build** and **Linux and macOS**).
 supported; `SDL_VIDEODRIVER` (`x11`, `wayland`) and `SDL_AUDIODRIVER`
 (`pulseaudio`, `pipewire`, `alsa`, `jack`) choose one if the automatic
 choice does not work. OpenGL drivers have to be installed, as on every
-desktop.
+desktop. Unlike a snap, the packages do not run in a sandbox.
 
 **macOS:** the application is not notarized, so the system refuses to open
 it at first. Try to open it once, then choose *Open Anyway* in *System
@@ -58,6 +60,16 @@ microphones; it can be changed later in *Privacy & Security → Microphone*.
 If the game is started from a folder with all its files that the user can
 write to (portable use, or the `game` folder of the source code),
 everything is in this folder instead.
+
+To take over the settings and scores of a portable folder, start the package
+once, close the game and copy `config.ini`, `Ultrastar.db` and the folders
+`playlists`, `covers`, `screenshots` and `songs` from the old folder to the
+one in the table; they replace the files there. Nothing is copied or deleted
+automatically, and the scores of two folders cannot be merged. Song folders
+in `config.ini` have to exist on the new system. There was no package for
+macOS before; if you built the game there yourself, the old folder is
+`~/Library/Application Support/UltraStarDeluxe1.3`, which another karaoke
+game may use, too.
 
 ### Webcam
 
@@ -100,7 +112,10 @@ in `.github/workflows/linux-macos.yml`.
 **Tests:** besides `make check`, `tests/smoke_test.py <executable> <folder>`
 plays a generated song in the real game (menu, song selection, singing with
 video, jumping between lines, comment dialog, score) and checks the files
-the game has written. `tests/make_test_song.py` only creates the song.
+the game has written. With `--microphone` it sings into a simulated microphone
+and checks the saved score. The executable must not be in a writable folder
+with the game files (portable use). `tests/make_test_song.py` only creates the
+song.
 
 ### Libraries in the packages for Linux and macOS
 

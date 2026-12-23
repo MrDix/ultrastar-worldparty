@@ -165,16 +165,6 @@ jobs:
         id: package
         run: ${{ matrix.script }} "$DEPS"
 
-      - name: Upload package
-        uses: actions/upload-artifact@v4
-        with:
-          name: WorldParty-${{ matrix.name }}-${{ env.VERSION }}
-          path: |
-            dists/output/*.AppImage
-            dists/output/*.tar.gz
-            dists/output/*.dmg
-          if-no-files-found: error
-
       - name: Get test song
         uses: actions/download-artifact@v4
         with:
@@ -191,7 +181,41 @@ jobs:
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         run: |
           ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1280x720x24"' || '' }} \
-            python3 tests/smoke_test.py dists/output/${{ matrix.executable }} smoke-test-visualization --songs songs --visualization
+            python3 tests/smoke_test.py dists/output/${{ matrix.executable }} smoke-test-visualization --songs songs --visualization --microphone
+
+      - name: Show where the game crashes (macOS)
+        if: ${{ failure() && steps.package.outcome == 'success' && runner.os == 'macOS' }}
+        timeout-minutes: 12
+        run: |
+          find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports \
+            -name 'WorldParty*' -exec head -c 60000 {} + || true
+          sudo DevToolsSecurity -enable || true
+          for mode in "" "--visualization --microphone"; do
+            python3 tests/smoke_test.py dists/output/${{ matrix.executable }} smoke-test-debugger \
+              --songs songs $mode --debugger \
+              dists/output/WorldParty.dSYM/Contents/Resources/DWARF/WorldParty || true
+          done
+
+      # only after the game has passed the tests
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: WorldParty-${{ matrix.name }}-${{ env.VERSION }}
+          path: |
+            dists/output/*.AppImage
+            dists/output/*.tar.gz
+            dists/output/*.dmg
+          if-no-files-found: error
+
+      - name: Upload package that failed the tests
+        if: ${{ failure() && steps.package.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: TEST-FAILED-WorldParty-${{ matrix.name }}-${{ env.VERSION }}
+          path: |
+            dists/output/*.AppImage
+            dists/output/*.tar.gz
+            dists/output/*.dmg
 
       - name: Upload screenshots and logs
         if: always()
