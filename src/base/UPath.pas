@@ -386,6 +386,9 @@ function PATH_NONE(): IPath;
 implementation
 
 uses
+  {$IFDEF UNIX}
+  BaseUnix,
+  {$ENDIF}
   RTLConsts,
   UTextEncoding,
   UFilesystem;
@@ -810,6 +813,18 @@ begin
   Result := Append(Path(Child), DelimOption);
 end;
 
+{$IFDEF UNIX}
+{ True if both names belong to the same existing file or folder }
+function IsSameFile(const NameA, NameB: IPath): boolean;
+var
+  InfoA, InfoB: BaseUnix.Stat;
+begin
+  Result := (fpStat(NameA.ToNative(), InfoA) = 0) and
+            (fpStat(NameB.ToNative(), InfoB) = 0) and
+            (InfoA.st_dev = InfoB.st_dev) and (InfoA.st_ino = InfoB.st_ino);
+end;
+{$ENDIF}
+
 function TPathImpl.Equals(const Other: IPath; IgnoreCase: boolean): boolean;
 var
   SelfPath, OtherPath: UTF8String;
@@ -824,10 +839,11 @@ begin
   *)
   SelfPath := Self.RemovePathDelim().ToUTF8();
   OtherPath := Other.RemovePathDelim().ToUTF8();
-  if FileSystem.IsCaseSensitive() and not IgnoreCase then
-    Result := (CompareStr(SelfPath, OtherPath) = 0)
-  else
-    Result := (UTF8CompareText(SelfPath, OtherPath) = 0);
+  Result := (CompareStr(SelfPath, OtherPath) = 0);
+  // Some volumes ignore the case (most of Mac OS X, but not all). Names that
+  // only differ in case are equal if they lead to the same file.
+  if (not Result) and (UTF8CompareText(SelfPath, OtherPath) = 0) then
+    Result := IgnoreCase or IsSameFile(Self, Other);
 {$ELSE}
   SelfPath := Self.GetAbsolutePath().RemovePathDelim().ToUTF8();
   OtherPath := Other.GetAbsolutePath().RemovePathDelim().ToUTF8();
@@ -872,7 +888,8 @@ begin
 
     // check if ParentPath is a substring of SelfPath
     if (FileSystem.IsCaseSensitive()) then
-      Result := (StrLComp(PAnsiChar(SelfPath), PAnsiChar(ParentPath), Length(ParentPath)) = 0)
+      Result := (SelfPath[Length(ParentPath)] = PathDelim) and
+                Path(Copy(SelfPath, 1, Length(ParentPath))).Equals(Path(ParentPath))
     else
       Result := (StrLIComp(PAnsiChar(SelfPath), PAnsiChar(ParentPath), Length(ParentPath)) = 0)
   end;
