@@ -99,7 +99,7 @@ var
   X, Y: integer;
 begin
   Self.Release();
-  if UIni.Ini.WebCamID <> 0 then
+  if (UIni.Ini.WebCamID <> 0) and Assigned(cvCreateCameraCapture) then
     try
       Self.Capture := cvCreateCameraCapture(UIni.Ini.WebCamID - 1);
       if Self.Capture <> nil then

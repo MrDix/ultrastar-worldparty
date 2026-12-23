@@ -934,7 +934,7 @@ begin
   SoundLib.Free;
 
   // release webcam
-  Webcam.Free;
+  FreeAndNil(Webcam);
 
   // stop and close music stream
   if (AudioPlayback <> nil) then

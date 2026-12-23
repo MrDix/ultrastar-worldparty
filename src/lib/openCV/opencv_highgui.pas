@@ -11,7 +11,7 @@ uses
   {$IFDEF WIN32}
     Windows, Dialogs;
   {$ELSE}
-    dynlibs;
+    dynlibs, opencv_library;
   {$ENDIF}
 
 
@@ -317,21 +317,17 @@ cvReleaseVideoWriter:procedure (writer: PPCvVideoWriter);cdecl;
 implementation
 
 
+{$IFDEF MSWINDOWS}
 const
-  {$IF Defined(MSWINDOWS)}
     DLL_HIGHGUI='highgui210.dll';//'opencv_highgui231.dll';
-  {$ELSEIF Defined(DARWIN)}
-    DLL_HIGHGUI='libopencv_highgui.dylib';
-  {$ELSEIF Defined(UNIX)}
-    DLL_HIGHGUI='libopencv_highgui.so';
-  {$IFEND}
+{$ENDIF}
 
 var
-  DLLHandle: THandle;
+  DLLHandle: {$IFDEF MSWINDOWS}THandle{$ELSE}TLibHandle{$ENDIF};
 
 procedure LoadDLL;
 begin
-  DLLHandle := LoadLibrary(DLL_HIGHGUI);
+  DLLHandle := {$IFDEF MSWINDOWS}LoadLibrary(DLL_HIGHGUI){$ELSE}WebcamLibrary(){$ENDIF};
   if DLLHandle >= 32 then
   begin
 
