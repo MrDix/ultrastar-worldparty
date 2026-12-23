@@ -41,14 +41,31 @@ uses
   swscale,
   UMusic,
   ULog,
+  UConfig,
   UPath;
 
+{$IF LIBAVFORMAT_VERSION >= 59000000}
+  // FFmpeg 5 and newer: codec contexts are not part of a stream anymore and
+  // packets have to be allocated by the library.
+  {$DEFINE FFMPEG5_UP}
+{$IFEND}
+
 type
+  {$IFDEF FFMPEG5_UP}
+  PPacketListEntry = ^TPacketListEntry;
+  TPacketListEntry = record
+    pkt: PAVPacket;
+    next: PPacketListEntry;
+  end;
+  {$ELSE}
+  PPacketListEntry = PAVPacketList;
+  {$ENDIF}
+
   PPacketQueue = ^TPacketQueue;
   TPacketQueue = class
     private
-      FirstListEntry: PAVPacketList;
-      LastListEntry:  PAVPacketList;
+      FirstListEntry: PPacketListEntry;
+      LastListEntry:  PPacketListEntry;
       PacketCount: integer;
       Mutex:     PSDL_Mutex;
       Condition: PSDL_Cond;
@@ -60,9 +77,15 @@ type
 
       function Put(Packet : PAVPacket): integer;
       function PutStatus(StatusFlag: integer; StatusInfo: Pointer): integer;
+      {$IFDEF FFMPEG5_UP}
+      procedure FreeStatusInfo(Packet: PAVPacket);
+      function GetStatusInfo(Packet: PAVPacket): Pointer;
+      function Get(var Packet: PAVPacket; Blocking: boolean): integer;
+      {$ELSE}
       procedure FreeStatusInfo(var Packet: TAVPacket);
       function GetStatusInfo(var Packet: TAVPacket): Pointer;
       function Get(var Packet: TAVPacket; Blocking: boolean): integer;
+      {$ENDIF}
       function GetSize(): integer;
       procedure Flush();
       procedure Abort();
@@ -95,13 +118,16 @@ type
       procedure UnlockAVCodec();
       function AVFormatOpenInput(ps: PPAVFormatContext; filename: {const} PAnsiChar): Integer;
       procedure AVFormatCloseInput(ps: PPAVFormatContext);
+      {$IFDEF FFMPEG5_UP}
+      // returns a new context for the stream, free it with avcodec_free_context
+      function CreateCodecContext(Stream: PAVStream; Codec: PAVCodec): PAVCodecContext;
+      {$ENDIF}
   end;
 
 implementation
 
 uses
-  SysUtils,
-  UConfig;
+  SysUtils;
 
 {$IF LIBAVFORMAT_VERSION >= 54029104}
 { redeclaration of constants with the same names as deprecated
@@ -244,6 +270,14 @@ begin
 end;
 
 function TMediaCore_FFmpeg.GetErrorString(ErrorNum: integer): string;
+{$IFDEF FFMPEG5_UP}
+var
+  ErrorBuf: array[0..255] of AnsiChar;
+begin
+  av_strerror(ErrorNum, @ErrorBuf[0], SizeOf(ErrorBuf));
+  Result := ErrorBuf;
+end;
+{$ELSE}
 begin
 {$IF LIBAVUTIL_VERSION < 50043000} // < 50.43.0
   case ErrorNum of
@@ -261,6 +295,7 @@ begin
   Result := '';
 {$IFEND}
 end;
+{$ENDIF}
 
 {
   @param(FormatCtx is a PAVFormatContext returned from av_open_input_file )
@@ -285,7 +320,22 @@ begin
     Stream := PPAVStream(PtrUInt(FormatCtx.streams) + i * Sizeof(pointer))^;
 {$IFEND}
 
-{$IF LIBAVCODEC_VERSION < 52064000} // < 52.64.0
+{$IF Defined(FFMPEG5_UP)}
+    // ignore cover images, they are streams with a single picture
+    if (Stream.codecpar.codec_type = AVMEDIA_TYPE_VIDEO) and
+       (FirstVideoStream < 0) and
+       ((Stream.disposition and AV_DISPOSITION_ATTACHED_PIC) = 0) then
+    begin
+      FirstVideoStream := i;
+    end;
+
+    if (Stream.codecpar.codec_type = AVMEDIA_TYPE_AUDIO) and
+       (FirstAudioStream < 0) then
+    begin
+      FirstAudioStream := i;
+    end;
+  end;
+{$ELSEIF LIBAVCODEC_VERSION < 52064000} // < 52.64.0
     if (Stream.codec.codec_type = CODEC_TYPE_VIDEO) and
        (FirstVideoStream < 0) then
     begin
@@ -335,7 +385,9 @@ begin
     Stream := PPAVStream(PtrUInt(FormatCtx^.streams) + i * Sizeof(pointer))^;
 {$IFEND}
 
-{$IF LIBAVCODEC_VERSION < 52064000} // < 52.64.0
+{$IF Defined(FFMPEG5_UP)}
+    if (Stream.codecpar^.codec_type = AVMEDIA_TYPE_AUDIO) then
+{$ELSEIF LIBAVCODEC_VERSION < 52064000} // < 52.64.0
     if (Stream.codec^.codec_type = CODEC_TYPE_AUDIO) then
 {$ELSE}
     if (Stream.codec^.codec_type = AVMEDIA_TYPE_AUDIO) then
@@ -443,6 +495,11 @@ begin
     raise EInvalidContainer.Create('FFmpegStreamRead on nil');
   try
     Result := Stream.Read(buf[0], size);
+    {$IFDEF FFMPEG5_UP}
+    // 0 is not a valid result anymore
+    if (Result = 0) then
+      Result := AVERROR_EOF;
+    {$ENDIF}
   except
     Result := -1;
   end;
@@ -521,6 +578,59 @@ begin
   Result := 0;
 end;
 
+{$IFDEF FFMPEG5_UP}
+
+procedure FreeIOContext(IOContext: PAVIOContext);
+begin
+  if (IOContext = nil) then
+    Exit;
+  FFmpegStreamClose(IOContext^.opaque);
+  // the buffer might have been replaced by FFmpeg
+  av_freep(@IOContext^.buffer);
+  av_free(IOContext);
+end;
+
+function TMediaCore_FFmpeg.AVFormatOpenInput(ps: PPAVFormatContext; filename: {const} PAnsiChar): Integer;
+var
+  h: Pointer;
+  IOContext: PAVIOContext;
+begin
+  ps^ := nil;
+  h := nil;
+  Result := FFmpegStreamOpen(h, filename, URL_RDONLY);
+  if (Result < 0) then
+    Exit;
+
+  ps^ := avformat_alloc_context();
+  IOContext := avio_alloc_context(av_malloc(BLOCKSIZE), BLOCKSIZE, 0, h, FFmpegStreamRead, FFmpegStreamWrite, FFmpegStreamSeek);
+  ps^^.pb := IOContext;
+  Result := avformat_open_input(ps, filename, nil, nil);
+  // the format context was freed on error but not a custom I/O context
+  if (Result < 0) then
+    FreeIOContext(IOContext);
+end;
+
+procedure TMediaCore_FFmpeg.AVFormatCloseInput(ps: PPAVFormatContext);
+var
+  IOContext: PAVIOContext;
+begin
+  IOContext := ps^^.pb;
+  // the I/O context is still used by some demuxers while they are closed
+  avformat_close_input(ps);
+  FreeIOContext(IOContext);
+end;
+
+function TMediaCore_FFmpeg.CreateCodecContext(Stream: PAVStream; Codec: PAVCodec): PAVCodecContext;
+begin
+  Result := avcodec_alloc_context3(Codec);
+  if (Result <> nil) and (avcodec_parameters_to_context(Result, Stream^.codecpar) < 0) then
+    avcodec_free_context(@Result);
+  if (Result = nil) then
+    Log.LogError('Failed to create codec context', 'TMediaCore_FFmpeg.CreateCodecContext');
+end;
+
+{$ELSE}
+
 function TMediaCore_FFmpeg.AVFormatOpenInput(ps: PPAVFormatContext; filename: {const} PAnsiChar): Integer;
 {$IF LIBAVFORMAT_VERSION >= 54029104}
 var
@@ -549,6 +659,8 @@ begin
   avformat_close_input(ps);
   {$ENDIF}
 end;
+
+{$ENDIF}
 
 { TPacketQueue }
 
@@ -591,15 +703,29 @@ begin
   SDL_UnlockMutex(Mutex);
 end;
 
+(**
+ * Adds a packet to the end of the queue.
+ * FFmpeg 5 and newer: the queue becomes the owner of the packet.
+ *)
 function TPacketQueue.Put(Packet : PAVPacket): integer;
 var
-  CurrentListEntry : PAVPacketList;
+  CurrentListEntry : PPacketListEntry;
 begin
   Result := -1;
 
   if (Packet = nil) then
     Exit;
 
+  {$IFDEF FFMPEG5_UP}
+  CurrentListEntry := av_malloc(SizeOf(TPacketListEntry));
+  if (CurrentListEntry = nil) then
+  begin
+    av_packet_free(@Packet);
+    Exit;
+  end;
+
+  CurrentListEntry^.pkt  := Packet;
+  {$ELSE}
   if (PChar(Packet^.data) <> STATUS_PACKET) then
   begin
     if (av_dup_packet(Packet) < 0) then
@@ -611,6 +737,7 @@ begin
     Exit;
 
   CurrentListEntry^.pkt  := Packet^;
+  {$ENDIF}
   CurrentListEntry^.next := nil;
 
   SDL_LockMutex(Mutex);
@@ -641,6 +768,20 @@ end;
  * responsibility to free the StatusInfo data with FreeStatusInfo().
  *)
 function TPacketQueue.PutStatus(StatusFlag: integer; StatusInfo: Pointer): integer;
+{$IFDEF FFMPEG5_UP}
+var
+  Packet: PAVPacket;
+begin
+  Result := -1;
+  Packet := av_packet_alloc();
+  if (Packet = nil) then
+    Exit;
+  Packet^.data   := Pointer(STATUS_PACKET);
+  Packet^.flags  := StatusFlag;
+  Packet^.opaque := StatusInfo;
+  Result := Put(Packet);
+end;
+{$ELSE}
 var
   TempPacket: PAVPacket;
 begin
@@ -660,6 +801,22 @@ begin
   // data has been copied -> delete temp. package
   av_free(TempPacket);
 end;
+{$ENDIF}
+
+{$IFDEF FFMPEG5_UP}
+
+procedure TPacketQueue.FreeStatusInfo(Packet: PAVPacket);
+begin
+  FreeMem(Packet^.opaque);
+  Packet^.opaque := nil;
+end;
+
+function TPacketQueue.GetStatusInfo(Packet: PAVPacket): Pointer;
+begin
+  Result := Packet^.opaque;
+end;
+
+{$ELSE}
 
 procedure TPacketQueue.FreeStatusInfo(var Packet: TAVPacket);
 begin
@@ -670,9 +827,15 @@ begin
   Result := nil;
 end;
 
-function TPacketQueue.Get(var Packet: TAVPacket; Blocking: boolean): integer;
+{$ENDIF}
+
+(**
+ * Removes the first packet from the queue.
+ * FFmpeg 5 and newer: the caller has to free it with av_packet_free().
+ *)
+function TPacketQueue.Get(var Packet: {$IFDEF FFMPEG5_UP}PAVPacket{$ELSE}TAVPacket{$ENDIF}; Blocking: boolean): integer;
 var
-  CurrentListEntry: PAVPacketList;
+  CurrentListEntry: PPacketListEntry;
 const
   WAIT_TIMEOUT = 10; // timeout in ms
 begin
@@ -730,7 +893,7 @@ end;
 
 procedure TPacketQueue.Flush();
 var
-  CurrentListEntry, TempListEntry: PAVPacketList;
+  CurrentListEntry, TempListEntry: PPacketListEntry;
 begin
   SDL_LockMutex(Mutex);
 
@@ -742,7 +905,11 @@ begin
     if (PChar(CurrentListEntry^.pkt.data) = STATUS_PACKET) then
       FreeStatusInfo(CurrentListEntry^.pkt);
     // free packet data
+    {$IFDEF FFMPEG5_UP}
+    av_packet_free(@CurrentListEntry^.pkt);
+    {$ELSE}
     av_packet_unref(@CurrentListEntry^.pkt);
+    {$ENDIF}
     // Note: param must be a pointer to a pointer!
     av_freep(@CurrentListEntry);
     CurrentListEntry := TempListEntry;

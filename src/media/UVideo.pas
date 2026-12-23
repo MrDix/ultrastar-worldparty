@@ -63,10 +63,21 @@ uses
   UGraphic,
   UPath;
 
+{$IF LIBAVFORMAT_VERSION >= 59000000}
+  {$DEFINE FFMPEG5_UP} // see UMediaCore_FFmpeg
+{$IFEND}
+
 const
+  {$IFDEF CPUAARCH64}
+  // the conversion to 24 bit formats is not accelerated on ARM
+  PIXEL_FMT_OPENGL = GL_RGBA;
+  PIXEL_FMT_FFMPEG = AV_PIX_FMT_RGBA;
+  PIXEL_FMT_SIZE = 4;
+  {$ELSE}
   PIXEL_FMT_OPENGL = GL_BGR;
   PIXEL_FMT_FFMPEG = AV_PIX_FMT_BGR24;
   PIXEL_FMT_SIZE = 3;
+  {$ENDIF}
 
   // looks strange on linux:
   //PIXEL_FMT_OPENGL = GL_RGBA;
@@ -125,6 +136,9 @@ type
 
     fFrameDuration: extended; //**< duration of a video frame in seconds (= 1/fps)
     fFrameTime: extended; //**< video time position (absolute)
+    {$IFDEF FFMPEG5_UP}
+    fNextFrameTime: extended; //**< expected position of the next frame (absolute)
+    {$ENDIF}
     fLoopTime: extended;  //**< start time of the current loop
     fPreferDTS: boolean;
 
@@ -346,14 +360,20 @@ begin
 {$ELSE}
   fStream := PPAVStream(PtrUInt(fFormatContext^.streams) + fStreamIndex * Sizeof(pointer))^;
 {$IFEND}
+  {$IFNDEF FFMPEG5_UP}
   fCodecContext := fStream^.codec;
+  {$ENDIF}
 
   fPreferDTS := false;
   // workaround for FFmpeg bug #6560
   if (LeftStr(fFormatContext^.iformat^.name, 4) = 'mov,') or (fFormatContext^.iformat^.name = 'mov') then
     fPreferDTS := true;
 
+  {$IFDEF FFMPEG5_UP}
+  fCodec := avcodec_find_decoder(fStream^.codecpar^.codec_id);
+  {$ELSE}
   fCodec := avcodec_find_decoder(fCodecContext^.codec_id);
+  {$ENDIF}
   if (fCodec = nil) then
   begin
     Log.LogError('No matching codec found', 'TVideoPlayback_ffmpeg.Open');
@@ -361,8 +381,21 @@ begin
     Exit;
   end;
 
+  {$IFDEF FFMPEG5_UP}
+  fCodecContext := FFmpegCore.CreateCodecContext(fStream, fCodec);
+  if (fCodecContext = nil) then
+  begin
+    Close();
+    Exit;
+  end;
+  // use as many threads as useful, the default is one
+  fCodecContext^.thread_count := 0;
+  {$ENDIF}
+
   // set debug options
+  {$IFNDEF FFMPEG5_UP}
   fCodecContext^.debug_mv := 0;
+  {$ENDIF}
   fCodecContext^.debug := 0;
 
   // detect bug-workarounds automatically
@@ -410,6 +443,28 @@ begin
   {$endif}
 
   // allocate space for decoded frame and rgb frame
+  {$IFDEF FFMPEG5_UP}
+  fAVFrame := av_frame_alloc();
+  fAVFrameRGB := av_frame_alloc();
+  if ((fAVFrame = nil) or (fAVFrameRGB = nil)) then
+  begin
+    Log.LogError('Failed to allocate buffers', 'TVideoPlayback_ffmpeg.Open');
+    Close();
+    Exit;
+  end;
+
+  errnum := av_image_alloc(@fAVFrameRGB^.data[0], @fAVFrameRGB^.linesize[0],
+      (fCodecContext^.width + BUFFER_ALIGN - 1) and -BUFFER_ALIGN, fCodecContext^.height,
+      PIXEL_FMT_FFMPEG, BUFFER_ALIGN);
+  if (errnum < 0) then
+  begin
+    Log.LogError('av_image_alloc failed: ' + FFmpegCore.GetErrorString(errnum), 'TVideoPlayback_ffmpeg.Open');
+    Close();
+    Exit;
+  end;
+  // released in Close()
+  fFrameBuffer := fAVFrameRGB^.data[0];
+  {$ELSE}
   {$IF LIBAVCODEC_VERSION >= 57000000}
   fAVFrame := av_frame_alloc();
   fAVFrameRGB := av_frame_alloc();
@@ -435,6 +490,7 @@ begin
     Close();
     Exit;
   end;
+  {$ENDIF}
 
   // calculate some information for video display
   fAspect := av_q2d(fCodecContext^.sample_aspect_ratio);
@@ -445,7 +501,15 @@ begin
     fAspect := fAspect * fCodecContext^.width /
                          fCodecContext^.height;
 
+  {$IFDEF FFMPEG5_UP}
+  r_frame_rate := 0;
+  if (fStream^.r_frame_rate.den <> 0) then
+    r_frame_rate := av_q2d(fStream^.r_frame_rate);
+  if (r_frame_rate <= 0) then
+    r_frame_rate := 25;
+  {$ELSE}
   r_frame_rate := av_q2d(av_stream_get_r_frame_rate(fStream));
+  {$ENDIF}
 
   fFrameDuration := 1/r_frame_rate;
 
@@ -533,6 +597,9 @@ begin
   fPaused := False;
   fFrameDuration := 0;
   fFrameTime := 0;
+  {$IFDEF FFMPEG5_UP}
+  fNextFrameTime := 0;
+  {$ENDIF}
   fStream := nil;
   fStreamIndex := -1;
   fFrameTexValid := false;
@@ -567,10 +634,18 @@ procedure TVideo_FFmpeg.Close;
 begin
   if (fFrameBuffer <> nil) then
     av_free(fFrameBuffer);
+  {$IFDEF FFMPEG5_UP}
+  av_frame_free(@fAVFrameRGB);
+  av_frame_free(@fAVFrame);
+  if (fSwScaleContext <> nil) then
+    sws_freeContext(fSwScaleContext);
+  fSwScaleContext := nil;
+  {$ELSE}
   if (fAVFrameRGB <> nil) then
     av_free(fAVFrameRGB);
   if (fAVFrame <> nil) then
     av_free(fAVFrame);
+  {$ENDIF}
 
   fAVFrame     := nil;
   fAVFrameRGB  := nil;
@@ -581,7 +656,11 @@ begin
     // avcodec_close() is not thread-safe
     FFmpegCore.LockAVCodec();
     try
+      {$IFDEF FFMPEG5_UP}
+      avcodec_free_context(@fCodecContext);
+      {$ELSE}
       avcodec_close(fCodecContext);
+      {$ENDIF}
     finally
       FFmpegCore.UnlockAVCodec();
     end;
@@ -609,6 +688,18 @@ procedure TVideo_FFmpeg.SynchronizeTime(Frame: PAVFrame; pts: double);
 var
   FrameDelay: double;
 begin
+  {$IFDEF FFMPEG5_UP}
+  if (pts <> 0) then
+    fFrameTime := pts
+  else
+    fFrameTime := fNextFrameTime;
+  if (fCodecContext^.framerate.num <= 0) or (fCodecContext^.framerate.den <= 0) then
+    FrameDelay := fFrameDuration
+  else
+    FrameDelay := fCodecContext^.framerate.den / fCodecContext^.framerate.num;
+  // if we are repeating a frame, adjust clock accordingly
+  fNextFrameTime := fFrameTime + FrameDelay + Frame^.repeat_pict * (FrameDelay * 0.5);
+  {$ELSE}
   if (pts <> 0) then
   begin
     // if we have pts, set video clock to it
@@ -619,6 +710,7 @@ begin
   // if we are repeating a frame, adjust clock accordingly
   FrameDelay := FrameDelay + Frame^.repeat_pict * (FrameDelay * 0.5);
   fFrameTime := fFrameTime + FrameDelay;
+  {$ENDIF}
 end;
 
 {**
@@ -628,6 +720,76 @@ end;
  * @param pts will be updated to the presentation time of the decoded frame.
  * returns true if a frame could be decoded. False if an error or EOF occured.
  *}
+{$IFDEF FFMPEG5_UP}
+function TVideo_FFmpeg.DecodeFrame(): boolean;
+var
+  Packet: PAVPacket;
+  errnum: integer;
+  pts, dts: int64;
+begin
+  Result := false;
+
+  if fEOF then
+    Exit;
+
+  Packet := av_packet_alloc();
+  if (Packet = nil) then
+    Exit;
+
+  try
+    // feed the decoder with packets until it returns a frame
+    while (true) do
+    begin
+      errnum := avcodec_receive_frame(fCodecContext, fAVFrame);
+      if (errnum = 0) then
+        Break;
+      if (errnum = AVERROR_EOF) then
+      begin
+        fEOF := true;
+        Exit;
+      end;
+
+      errnum := av_read_frame(fFormatContext, Packet);
+      if (errnum < 0) then
+      begin
+        // EOF is not an error
+        if (errnum <> AVERROR_EOF) and (avio_feof(fFormatContext^.pb) = 0) then
+        begin
+          Log.LogError('Video decoding error: ' + FFmpegCore.GetErrorString(errnum), 'TVideoPlayback_FFmpeg.DecodeFrame');
+          Exit;
+        end;
+        // get the frames still kept by the decoder
+        avcodec_send_packet(fCodecContext, nil);
+        Continue;
+      end;
+
+      // damaged packets are skipped
+      if (Packet^.stream_index = fStreamIndex) then
+        avcodec_send_packet(fCodecContext, Packet);
+      av_packet_unref(Packet);
+    end;
+  finally
+    av_packet_free(@Packet);
+  end;
+
+  pts := fAVFrame^.pts;
+  dts := fAVFrame^.pkt_dts;
+  if (pts = AV_NOPTS_VALUE) or (fPreferDTS and (dts <> AV_NOPTS_VALUE)) then
+    pts := dts;
+
+  if pts = AV_NOPTS_VALUE then
+    pts := 0
+  else if fStream^.start_time <> AV_NOPTS_VALUE then
+    pts := pts - fStream^.start_time;
+
+  // synchronize time on each complete frame
+  SynchronizeTime(fAVFrame, pts * av_q2d(fStream^.time_base));
+
+  Result := true;
+end;
+
+{$ELSE}
+
 function TVideo_FFmpeg.DecodeFrame(): boolean;
 var
   FrameFinished: Integer;
@@ -769,6 +931,8 @@ begin
   Result := true;
 end;
 
+{$ENDIF}
+
 procedure TVideo_FFmpeg.GetFrame(Time: Extended);
 var
   errnum: Integer;
@@ -895,6 +1059,14 @@ begin
   except
     ;
   end;
+
+  {$IF Defined(FFMPEG5_UP) and Defined(CPUX86_64) and (LIBSWSCALE_VERSION < 8003000)}
+  // libswscale does not reset the MMX state after some of its conversions (up
+  // to FFmpeg 7.0), which breaks all following x87 (extended) calculations.
+  asm
+    emms
+  end;
+  {$IFEND}
 
   if (errnum < 0) then
   begin
@@ -1356,6 +1528,9 @@ begin
   SeekFlags := AVSEEK_FLAG_BACKWARD;
 
   fFrameTime := Time;
+  {$IFDEF FFMPEG5_UP}
+  fNextFrameTime := Time;
+  {$ENDIF}
   fEOF := false;
   fFrameTexValid := false;
 
