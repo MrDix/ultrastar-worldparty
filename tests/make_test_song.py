@@ -116,7 +116,7 @@ def main():
 
     def tag(suffix):
         name = options.name + suffix
-        return name.upper() if options.wrong_case else name
+        return "".join(c if c == "ß" else c.upper() for c in name) if options.wrong_case else name
 
     lines = ["#TITLE:" + title, "#ARTIST:" + artist, "#LANGUAGE:English",
              "#GENRE:Test", "#YEAR:2000", "#MP3:" + tag(".mp3"),

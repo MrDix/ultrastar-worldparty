@@ -24,6 +24,9 @@ program UnitTests;
  * Built and started by "make check" (see tests/Makefile.in). *}
 
 {$MODE OBJFPC}{$H+}
+{$CODEPAGE UTF8}
+
+{$I switches.inc}
 
 uses
   {$IFDEF UNIX}
@@ -31,6 +34,7 @@ uses
   cwstring,
   {$ENDIF}
   Classes,
+  Math,
   SysUtils,
   opencv_core,
   opencv_highgui,
@@ -41,10 +45,21 @@ uses
   UFilesystem,
   UIni,
   ULog,
+  UMusic,
   UPath,
+  UPathUtils,
   UPlatform,
+  URecord,
   USong,
-  UUnicodeUtils;
+  UUnicodeUtils,
+  {$IFDEF UseBASS}
+  UAudioInput_Bass,
+  UAudioPlayback_Bass,
+  {$ELSE}
+  UAudioInput_SDL,
+  UAudioPlayback_SDL,
+  {$ENDIF}
+  UAudioDecoder_FFmpeg;
 
 var
   Failures: integer = 0;
@@ -94,7 +109,9 @@ begin
 
   Check(Path('/a/b/').Equals(Path('/a/b')), 'the last delimiter is ignored');
   Check(Path('/a/B').Equals(Path('/a/b'), true), 'names that differ in case are equal on request');
-  Check(Path('/a/'#$C3#$84).Equals(Path('/a/'#$C3#$A4), true), 'also with umlauts');
+  {$IFDEF UNIX} // ASCII only on Windows
+  Check(Path(TestDir + #$C3#$84).Equals(Path(TestDir + #$C3#$A4), true), 'also with umlauts');
+  {$ENDIF}
   Check(Path('/a/B').Equals(Path('/a/b')) <> FileSystem.IsCaseSensitive(), 'the file system decides by default');
   Check(not Path('/a/b').Equals(Path('/a/c'), true), 'different names are different');
 
@@ -170,6 +187,71 @@ begin
   Check(IsAlphaChar(UCS4Char($416)), 'a Cyrillic letter is a letter');
   Check(not IsAlphaChar(UCS4Char(Ord('1'))), 'a digit is no letter');
   CheckEquals(#$C3#$84'B', UTF8UpperCase(Text), 'upper case of umlauts');
+end;
+
+const
+  RATE = 44100;
+  TONE_LENGTH = RATE div 4;
+
+
+// decodes a file with all tones and runs the pitch detection on it
+procedure TestPitchDetection;
+var
+  Wave: TMemoryStream;
+  Buffer: TCaptureBuffer;
+  Tone, I: integer;
+  Phase: double;
+  Correct: integer;
+
+  procedure Tag(const Name: string);
+  begin
+    Wave.WriteBuffer(Name[1], Length(Name));
+  end;
+
+begin
+  Wave := TMemoryStream.Create;
+  Buffer := TCaptureBuffer.Create;
+  try
+    Tag('RIFF');
+    Wave.WriteDWord(36 + NumHalftones * TONE_LENGTH * 2);
+    Tag('WAVEfmt ');
+    Wave.WriteDWord(16);
+    Wave.WriteWord(1); // PCM
+    Wave.WriteWord(1); // mono
+    Wave.WriteDWord(RATE);
+    Wave.WriteDWord(RATE * 2);
+    Wave.WriteWord(2);
+    Wave.WriteWord(16);
+    Tag('data');
+    Wave.WriteDWord(NumHalftones * TONE_LENGTH * 2);
+    Phase := 0;
+    for Tone := 0 to NumHalftones - 1 do
+      for I := 1 to TONE_LENGTH do
+      begin
+        Phase := Phase + 2 * Pi * BaseToneFreq * Power(2, Tone / 12) / RATE;
+        // some overtones like a voice
+        Wave.WriteWord(word(smallint(Round(9000 * Sin(Phase) + 6000 * Sin(2 * Phase) + 4000 * Sin(3 * Phase)))));
+      end;
+    Wave.SaveToFile(TestDir + 'tones.wav');
+
+    Check(VocalsInput.Open(Path(TestDir + 'tones.wav')), 'an audio file is decoded');
+    Correct := 0;
+    for Tone := 0 to NumHalftones - 1 do
+    begin
+      VocalsInput.FillBuffer(Buffer, (Tone + 0.8) * TONE_LENGTH / RATE);
+      Buffer.AnalyzeBuffer;
+      if Buffer.ToneAbs = Tone then
+        Inc(Correct);
+    end;
+    CheckEquals(IntToStr(NumHalftones), IntToStr(Correct), 'all tones are detected');
+    VocalsInput.FillBuffer(Buffer, 1000);
+    Buffer.AnalyzeBuffer;
+    Check(not Buffer.ToneValid, 'silence is no tone');
+    VocalsInput.Close;
+  finally
+    Buffer.Free;
+    Wave.Free;
+  end;
 end;
 
 {$IFDEF UNIX}
@@ -251,6 +333,11 @@ begin
     TestPaths;
     TestSongs;
     TestCharacters;
+    Ini.DeveloperMode := 1;
+    Ini.VocalsInput := 1;
+    SoundPath := Path(TestDir + 'none'); // no sounds needed
+    InitializeSound;
+    TestPitchDetection;
     {$IFDEF UNIX}
     TestWebcamLibrary;
     {$ENDIF}
