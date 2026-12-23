@@ -5,3 +5,4 @@
 *.m4  text eol=lf
 *.patch text eol=lf
 install text eol=lf
+*.ac3 binary

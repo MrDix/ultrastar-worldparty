@@ -121,7 +121,7 @@ PFLAGS_EXTRA   += @PFLAGS_EXTRA@
 # - The stack check (-Ct) might not work with enabled threading
 # - Do we need -Coi?
 PFLAGS_BASE_DEFAULT    := -Si -Sg -Sc -v0Binwe
-PFLAGS_DEBUG_DEFAULT   := -Xs- -g -gl -Criot -dDEBUG_MODE
+PFLAGS_DEBUG_DEFAULT   := -Xs- -g -gl -dDEBUG_MODE
 PFLAGS_RELEASE_DEFAULT := -Xs- -O2 -gl
 PFLAGS_EXTRA_DEFAULT   :=
 
@@ -150,7 +150,7 @@ ifneq ($(linkflags),)
 PLINKFLAGS := -k"$(linkflags)"
 endif
 
-PFLAGS_ALL = $(PFLAGS) $(PDEFINES) $(PLINKFLAGS) $(PLDFLAGS) $(PINC_FLAGS) $(PUNIT_FLAGS) $(PCUNIT_FLAGS)
+PFLAGS_ALL = $(PFLAGS) $(PDEFINES) $(PLINKFLAGS) $(PINC_FLAGS) $(PUNIT_FLAGS) $(PCUNIT_FLAGS)
 
 #################################################
 # USDXWP project config
@@ -276,6 +276,7 @@ check: build
 	done
 	$(PPC) $(strip $(PFLAGS_ALL)) -Fu$(TEST_DIR) -FU$(TEST_DIR) -o$(TEST_DIR)/UnitTests $(TEST_SRC)
 	-cp $(USDXWP_GAME_DIR)/libworldparty-webcam.* "$(TEST_DIR)"
+	cp $(top_srcdir)/tests/surround.ac3 "$(TEST_DIR)"
 	$(TEST_DIR)/UnitTests
 
 #################################################

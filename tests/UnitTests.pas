@@ -32,6 +32,7 @@ uses
   {$IFDEF UNIX}
   cthreads,
   cwstring,
+  BaseUnix,
   {$ENDIF}
   Classes,
   Math,
@@ -50,6 +51,7 @@ uses
   UPathUtils,
   UPlatform,
   URecord,
+  USingFeedback,
   USong,
   UUnicodeUtils,
   {$IFDEF UseBASS}
@@ -256,6 +258,81 @@ begin
   end;
 end;
 
+// mixing to stereo is requested from the decoder, the number of channels has
+// to be known before the first frame
+procedure TestSurroundSound;
+var
+  Buffer: TCaptureBuffer;
+  FileName: IPath;
+  Stream: TAudioDecodeStream;
+  Data: array[0..8191] of byte;
+  Size, Count, I: integer;
+begin
+  FileName := Path(ExtractFilePath(ParamStr(0)) + 'surround.ac3');
+  Stream := nil;
+  for I := 0 to AudioDecoders.Count - 1 do
+    if Stream = nil then
+      Stream := IAudioDecoder(AudioDecoders[I]).Open(FileName);
+  Check(Stream <> nil, 'surround sound: opened');
+  if Stream = nil then
+    Exit;
+  CheckEquals('2', IntToStr(Stream.GetAudioFormatInfo.Channels), 'surround sound: mixed to stereo');
+  Size := 0;
+  repeat
+    Count := Stream.ReadData(@Data[0], SizeOf(Data));
+    Inc(Size, Max(Count, 0));
+    if Count = 0 then
+      Sleep(1);
+  until (Count < 0) or Stream.EOF or Stream.Error;
+  // half a second, the last frame is filled up
+  Check(InRange(Size / Stream.GetAudioFormatInfo.BytesPerSec, 0.49, 0.56),
+        'surround sound: length (' + IntToStr(Size) + ' bytes)');
+  Stream.Free;
+
+  Check(VocalsInput.Open(FileName), 'surround sound: decoded');
+  Buffer := TCaptureBuffer.Create;
+  VocalsInput.FillBuffer(Buffer, 0.25);
+  Buffer.AnalyzeBuffer;
+  CheckEquals('33', IntToStr(Buffer.ToneAbs), 'surround sound: tone');
+  Buffer.Free;
+  VocalsInput.Close;
+end;
+
+procedure TestMarksLock;
+var
+  Folder: string;
+  LockFile: IPath;
+  First, Second: TMarksLock;
+begin
+  Folder := TestDir + 'lock' + PathDelim;
+  ForceDirectories(Folder);
+  LockFile := Path(Folder + 'marks.lock');
+  Check(AcquireMarksLock(LockFile, First) = mlrLocked, 'lock: new file');
+  Check(AcquireMarksLock(LockFile, Second) = mlrBusy, 'lock: held by another writer');
+  ReleaseMarksLock(First);
+  Check(AcquireMarksLock(LockFile, First) = mlrLocked, 'lock: free again');
+  ReleaseMarksLock(First);
+  Check(AcquireMarksLock(Path(Folder + 'none' + PathDelim + 'marks.lock'), First) = mlrUnavailable,
+        'lock: no folder');
+  {$IFDEF UNIX}
+  // the administrator may write to everything, there these always pass
+  LockFile := Path(Folder + 'readonly.lock');
+  FileClose(FileCreate(Folder + 'readonly.lock'));
+  fpChmod(Folder + 'readonly.lock', $124 {octal 444});
+  Check(AcquireMarksLock(LockFile, First) = mlrLocked, 'lock: read-only file');
+  Check(AcquireMarksLock(LockFile, Second) = mlrBusy, 'lock: read-only file held by another writer');
+  ReleaseMarksLock(First);
+  if fpGetUID() <> 0 then
+  begin
+    fpChmod(Folder + 'readonly.lock', 0);
+    Check(AcquireMarksLock(LockFile, First) = mlrUnavailable, 'lock: file without permissions');
+    fpChmod(Folder, $16D {octal 555});
+    Check(AcquireMarksLock(Path(Folder + 'new.lock'), First) = mlrUnavailable, 'lock: read-only folder');
+    fpChmod(Folder, $1ED {octal 755});
+  end;
+  {$ENDIF}
+end;
+
 {$IFDEF UNIX}
 type
   PImageData = ^TImageData;
@@ -340,6 +417,8 @@ begin
     SoundPath := Path(TestDir + 'none'); // no sounds needed
     InitializeSound;
     TestPitchDetection;
+    TestSurroundSound;
+    TestMarksLock;
     {$IFDEF UNIX}
     TestWebcamLibrary;
     {$ENDIF}
