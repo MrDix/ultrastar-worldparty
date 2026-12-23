@@ -21,6 +21,12 @@ uses
   SysUtils,
   UConfig;
 
+(* These records and functions are the same in all versions with this major
+   number, FFmpeg increases it for every incompatible change. *)
+{$IF LIBAVCODEC_VERSION_MAJOR <> 62}
+  {$MESSAGE Error 'This unit is for version 62 of libavcodec!'}
+{$IFEND}
+
 const
   FF_BUG_AUTODETECT = 1;
   AV_PKT_DATA_SKIP_SAMPLES = 11;

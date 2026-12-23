@@ -24,6 +24,12 @@ uses
   SysUtils,
   UConfig;
 
+(* These records and functions are the same in all versions with this major
+   number, FFmpeg increases it for every incompatible change. *)
+{$IF LIBAVUTIL_VERSION_MAJOR <> 60}
+  {$MESSAGE Error 'This unit is for version 60 of libavutil!'}
+{$IFEND}
+
 type
   (*
    * We use this record as the last element of records that are not supposed
@@ -70,6 +76,7 @@ type
 const
   AVERROR_EOF = -(ord('E') or (ord('O') shl 8) or (ord('F') shl 16) or (ord(' ') shl 24));
   AV_LOG_FATAL = 8;
+  AV_OPT_SEARCH_CHILDREN = 1;
   AV_NOPTS_VALUE = -9223372036854775808;
   AV_NUM_DATA_POINTERS = 8;
   AV_TIME_BASE = 1000000;

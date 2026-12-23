@@ -19,20 +19,11 @@ uses
   avutil,
   UConfig;
 
-const
-  (* Max. supported version by this header *)
-  LIBSWSCALE_MAX_VERSION_MAJOR   =  8;
-  LIBSWSCALE_MAX_VERSION_MINOR   =  3;
-  LIBSWSCALE_MAX_VERSION_RELEASE =  100;
-  LIBSWSCALE_MAX_VERSION = (LIBSWSCALE_MAX_VERSION_MAJOR * VERSION_MAJOR) +
-                           (LIBSWSCALE_MAX_VERSION_MINOR * VERSION_MINOR) +
-                           (LIBSWSCALE_MAX_VERSION_RELEASE * VERSION_RELEASE);
-
-(* Check if linked versions are supported *)
-{$IF (LIBSWSCALE_VERSION > LIBSWSCALE_MAX_VERSION)}
-  {$MESSAGE Error 'Linked version of libswscale is not yet supported!'}
+(* These records and functions are the same in all versions with this major
+   number, FFmpeg increases it for every incompatible change. *)
+{$IF LIBSWSCALE_VERSION_MAJOR <> 8}
+  {$MESSAGE Error 'This unit is for version 8 of libswscale!'}
 {$IFEND}
-
 
 const
   SWS_FAST_BILINEAR = 1;

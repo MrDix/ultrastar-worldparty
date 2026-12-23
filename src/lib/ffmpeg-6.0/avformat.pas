@@ -22,31 +22,10 @@ uses
   rational,
   UConfig;
 
-const
-  (* Max. supported version by this header *)
-  LIBAVFORMAT_MAX_VERSION_MAJOR   = 60;
-  LIBAVFORMAT_MAX_VERSION_MINOR   = 16;
-  LIBAVFORMAT_MAX_VERSION_RELEASE = 100;
-  LIBAVFORMAT_MAX_VERSION = (LIBAVFORMAT_MAX_VERSION_MAJOR * VERSION_MAJOR) +
-                            (LIBAVFORMAT_MAX_VERSION_MINOR * VERSION_MINOR) +
-                            (LIBAVFORMAT_MAX_VERSION_RELEASE * VERSION_RELEASE);
-
-  (* Min. supported version by this header *)
-  LIBAVFORMAT_MIN_VERSION_MAJOR   = 60;
-  LIBAVFORMAT_MIN_VERSION_MINOR   = 0;
-  LIBAVFORMAT_MIN_VERSION_RELEASE = 100;
-  LIBAVFORMAT_MIN_VERSION = (LIBAVFORMAT_MIN_VERSION_MAJOR * VERSION_MAJOR) +
-                            (LIBAVFORMAT_MIN_VERSION_MINOR * VERSION_MINOR) +
-                            (LIBAVFORMAT_MIN_VERSION_RELEASE * VERSION_RELEASE);
-
-(* Check if linked versions are supported *)
-{$IF (LIBAVFORMAT_VERSION < LIBAVFORMAT_MIN_VERSION)}
-  {$MESSAGE Error 'Linked version of libavformat is too old!'}
-{$IFEND}
-
-(* Check if linked versions are supported *)
-{$IF (LIBAVFORMAT_VERSION > LIBAVFORMAT_MAX_VERSION)}
-  {$MESSAGE Error 'Linked version of libavformat is not yet supported!'}
+(* These records and functions are the same in all versions with this major
+   number, FFmpeg increases it for every incompatible change. *)
+{$IF LIBAVFORMAT_VERSION_MAJOR <> 60}
+  {$MESSAGE Error 'This unit is for version 60 of libavformat!'}
 {$IFEND}
 
 const

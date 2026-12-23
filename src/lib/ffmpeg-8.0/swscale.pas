@@ -19,6 +19,12 @@ uses
   avutil,
   UConfig;
 
+(* These records and functions are the same in all versions with this major
+   number, FFmpeg increases it for every incompatible change. *)
+{$IF LIBSWSCALE_VERSION_MAJOR <> 9}
+  {$MESSAGE Error 'This unit is for version 9 of libswscale!'}
+{$IFEND}
+
 const
   SWS_FAST_BILINEAR = 1;
 type

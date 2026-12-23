@@ -21,31 +21,10 @@ uses
   SysUtils,
   UConfig;
 
-const
-  (* Supported version by this header *)
-  LIBAVCODEC_MAX_VERSION_MAJOR   = 61;
-  LIBAVCODEC_MAX_VERSION_MINOR   = 19;
-  LIBAVCODEC_MAX_VERSION_RELEASE = 101;
-  LIBAVCODEC_MAX_VERSION = (LIBAVCODEC_MAX_VERSION_MAJOR * VERSION_MAJOR) +
-                           (LIBAVCODEC_MAX_VERSION_MINOR * VERSION_MINOR) +
-                           (LIBAVCODEC_MAX_VERSION_RELEASE * VERSION_RELEASE);
-
-  (* Min. supported version by this header *)
-  LIBAVCODEC_MIN_VERSION_MAJOR   = 61;
-  LIBAVCODEC_MIN_VERSION_MINOR   = 3;
-  LIBAVCODEC_MIN_VERSION_RELEASE = 100;
-  LIBAVCODEC_MIN_VERSION = (LIBAVCODEC_MIN_VERSION_MAJOR * VERSION_MAJOR) +
-                            (LIBAVCODEC_MIN_VERSION_MINOR * VERSION_MINOR) +
-                            (LIBAVCODEC_MIN_VERSION_RELEASE * VERSION_RELEASE);
-
-(* Check if linked versions are supported *)
-{$IF (LIBAVCODEC_VERSION < LIBAVCODEC_MIN_VERSION)}
-  {$MESSAGE Error 'Linked version of libavcodec is too old!'}
-{$IFEND}
-
-(* Check if linked version is supported *)
-{$IF (LIBAVCODEC_VERSION > LIBAVCODEC_MAX_VERSION)}
-  {$MESSAGE Error 'Linked version of libavcodec is not yet supported!'}
+(* These records and functions are the same in all versions with this major
+   number, FFmpeg increases it for every incompatible change. *)
+{$IF LIBAVCODEC_VERSION_MAJOR <> 61}
+  {$MESSAGE Error 'This unit is for version 61 of libavcodec!'}
 {$IFEND}
 
 const

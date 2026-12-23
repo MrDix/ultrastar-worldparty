@@ -19,6 +19,12 @@ uses
   avutil,
   UConfig;
 
+(* These records and functions are the same in all versions with this major
+   number, FFmpeg increases it for every incompatible change. *)
+{$IF LIBSWRESAMPLE_VERSION_MAJOR <> 6}
+  {$MESSAGE Error 'This unit is for version 6 of libswresample!'}
+{$IFEND}
+
 type
   PSwrContext = ^TSwrContext;
   PPSwrContext = ^PSwrContext;

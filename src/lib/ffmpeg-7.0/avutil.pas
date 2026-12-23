@@ -25,30 +25,10 @@ uses
   UConfig;
 
 
-const
-  (* Max. supported version by this header *)
-  LIBAVUTIL_MAX_VERSION_MAJOR   = 59;
-  LIBAVUTIL_MAX_VERSION_MINOR   = 39;
-  LIBAVUTIL_MAX_VERSION_RELEASE = 100;
-  LIBAVUTIL_MAX_VERSION = (LIBAVUTIL_MAX_VERSION_MAJOR * VERSION_MAJOR) +
-                          (LIBAVUTIL_MAX_VERSION_MINOR * VERSION_MINOR) +
-                          (LIBAVUTIL_MAX_VERSION_RELEASE * VERSION_RELEASE);
-
-  (* Min. supported version by this header *)
-  LIBAVUTIL_MIN_VERSION_MAJOR   = 59;
-  LIBAVUTIL_MIN_VERSION_MINOR   = 8;
-  LIBAVUTIL_MIN_VERSION_RELEASE = 100;
-  LIBAVUTIL_MIN_VERSION = (LIBAVUTIL_MIN_VERSION_MAJOR * VERSION_MAJOR) +
-                          (LIBAVUTIL_MIN_VERSION_MINOR * VERSION_MINOR) +
-                          (LIBAVUTIL_MIN_VERSION_RELEASE * VERSION_RELEASE);
-
-(* Check if linked versions are supported *)
-{$IF (LIBAVUTIL_VERSION < LIBAVUTIL_MIN_VERSION)}
-  {$MESSAGE Error 'Linked version of libavutil is too old!'}
-{$IFEND}
-
-{$IF (LIBAVUTIL_VERSION > LIBAVUTIL_MAX_VERSION)}
-  {$MESSAGE Error 'Linked version of libavutil is not yet supported!'}
+(* These records and functions are the same in all versions with this major
+   number, FFmpeg increases it for every incompatible change. *)
+{$IF LIBAVUTIL_VERSION_MAJOR <> 59}
+  {$MESSAGE Error 'This unit is for version 59 of libavutil!'}
 {$IFEND}
 
 type
@@ -97,6 +77,7 @@ type
 const
   AVERROR_EOF = -(ord('E') or (ord('O') shl 8) or (ord('F') shl 16) or (ord(' ') shl 24));
   AV_LOG_FATAL = 8;
+  AV_OPT_SEARCH_CHILDREN = 1;
   AV_NOPTS_VALUE = -9223372036854775808;
   AV_NUM_DATA_POINTERS = 8;
   AV_TIME_BASE = 1000000;

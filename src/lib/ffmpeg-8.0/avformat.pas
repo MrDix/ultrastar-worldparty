@@ -22,6 +22,12 @@ uses
   rational,
   UConfig;
 
+(* These records and functions are the same in all versions with this major
+   number, FFmpeg increases it for every incompatible change. *)
+{$IF LIBAVFORMAT_VERSION_MAJOR <> 62}
+  {$MESSAGE Error 'This unit is for version 62 of libavformat!'}
+{$IFEND}
+
 const
   AVFMT_FLAG_GENPTS = 1;
   AVSEEK_FLAG_ANY = 4;
