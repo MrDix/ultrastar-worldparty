@@ -50,3 +50,17 @@ make uninstall DESTDIR="$dest" >>"$dest.log" 2>&1 || { cat "$dest.log"; exit 1; 
 [ "$(count_files)" = 0 ] || fail "all files are removed"
 [ ! -e "$data" ] || fail "the folder of the game is removed"
 echo "ok       without own files the folder of the game is removed"
+
+# 3. with folders that were replaced by symbolic links to a folder elsewhere
+make install DESTDIR="$dest" >>"$dest.log" 2>&1 || { cat "$dest.log"; exit 1; }
+other="$dest.other"
+mkdir "$other"
+mv "$data/covers/Common" "$other/Common"
+mv "$data/avatars" "$other/avatars"
+ln -s "$other/Common" "$data/covers/Common"
+ln -s "$other/avatars" "$data/avatars"
+before=$(find "$other" -type f | sort)
+make uninstall DESTDIR="$dest" >>"$dest.log" 2>&1 || { cat "$dest.log"; exit 1; }
+[ -n "$before" ] && [ "$(find "$other" -type f | sort)" = "$before" ] || fail "files behind symbolic links are kept"
+[ "$(count_files)" = 0 ] || fail "all files are removed"
+echo "ok       nothing behind a symbolic link is removed"

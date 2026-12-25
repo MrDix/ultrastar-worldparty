@@ -49,6 +49,7 @@ type
   TAvatarFile = record
     Name: UTF8String; // without folder
     MD5: string;
+    Shared: boolean; // from the folder of the game, not from that of the user
     FileName: IPath;
   end;
   TAvatarFiles = array of TAvatarFile;
@@ -58,11 +59,14 @@ type
     Orientation: integer; // 1..8 as in EXIF, 1: upright
   end;
 
-{ the pictures in the folders, sorted by name within each folder }
+{ the pictures in the folder of the user and in the folder of the game, sorted
+  by name within each folder }
 function FindAvatarFiles(const Folders: array of IPath): TAvatarFiles;
-{ number of the picture that was saved for a player. The name counts more than
-  the content, so a picture that was replaced by another one is still found }
-function FindAvatar(const Files: TAvatarFiles; const Name: UTF8String; const MD5: string): integer;
+{ number of the picture that was saved for a player: the same file, or the same
+  content with another name, or another content with the same name, then rather
+  from the folder that the saved picture was in }
+function FindAvatar(const Files: TAvatarFiles; const Name: UTF8String; const MD5: string;
+  Shared: boolean = false): integer;
 { a random own picture, another one than the current if there is one, or the
   current number if there are no own pictures }
 function RandomAvatar(Count, Current: integer): integer;
@@ -159,7 +163,7 @@ begin
   Result := MD5Print(Digest);
 end;
 
-procedure AddFolder(const Folder: IPath; var Files: TAvatarFiles);
+procedure AddFolder(const Folder: IPath; Shared: boolean; var Files: TAvatarFiles);
 var
   Iterator: IFileIterator;
   Info: TFileInfo;
@@ -180,6 +184,7 @@ begin
       Continue;
 
     Avatar.Name := Info.Name.ToUTF8();
+    Avatar.Shared := Shared;
     Avatar.FileName := Folder.Append(Info.Name);
     if (Info.Size > MAX_AVATAR_BYTES) or not ReadImageInfo(Avatar.FileName, Image) or
       (Int64(Image.Width) * Image.Height > MAX_AVATAR_PIXELS) then
@@ -233,31 +238,36 @@ begin
     for J := 0 to I - 1 do
       Known := Known or ((Folders[J] <> nil) and Folders[J].Equals(Folders[I]));
     if not Known then
-      AddFolder(Folders[I], Result);
+      AddFolder(Folders[I], I > 0, Result);
   end;
 end;
 
-function FindAvatar(const Files: TAvatarFiles; const Name: UTF8String; const MD5: string): integer;
+function FindAvatar(const Files: TAvatarFiles; const Name: UTF8String; const MD5: string;
+  Shared: boolean): integer;
 var
-  I: integer;
+  I, Folder: integer;
 begin
-  if Name <> '' then
-  begin
+  if (Name <> '') and (MD5 <> '') then
     for I := 0 to High(Files) do
       if (Files[I].Name = Name) and (Files[I].MD5 = MD5) then
         Exit(I + 1);
-    for I := 0 to High(Files) do
-      if Files[I].Name = Name then
-        Exit(I + 1);
-    for I := 0 to High(Files) do
-      if SameText(Files[I].Name, Name) then
-        Exit(I + 1);
-  end;
   // renamed, or saved by an older version, which only knew the MD5
   if MD5 <> '' then
     for I := 0 to High(Files) do
       if Files[I].MD5 = MD5 then
         Exit(I + 1);
+  // replaced by another picture
+  if Name <> '' then
+    for Folder := 0 to 1 do
+    begin
+      for I := 0 to High(Files) do
+        if (Files[I].Shared = Shared) and (Files[I].Name = Name) then
+          Exit(I + 1);
+      for I := 0 to High(Files) do
+        if (Files[I].Shared = Shared) and SameText(Files[I].Name, Name) then
+          Exit(I + 1);
+      Shared := not Shared;
+    end;
   Result := 0;
 end;
 

@@ -596,6 +596,17 @@ begin
   Files := Find();
   Check((Length(Files) = 4) and (FindAvatar(Files, 'b.jpg', Files[2].MD5) = 3),
         'avatars: two pictures with the same name');
+  Check(not Files[1].Shared and Files[2].Shared, 'avatars: the folder of the picture is known');
+  Check((FindAvatar(Files, 'b.jpg', '0123') = 2) and (FindAvatar(Files, 'b.jpg', '0123', true) = 3) and
+        (FindAvatar(Files, 'c.jpeg', '0123') = 4) and (FindAvatar(Files, 'A'#$C3#$A4'.JPG', '0123', true) = 1),
+        'avatars: a replaced picture is rather one in the same folder');
+  // the saved picture of the game was renamed, another one of the user has its old name
+  Replaced := Files[2].MD5;
+  WriteFile('Game/renamed.jpg', ReadFile('Game/b.jpg'));
+  DeleteFile(TestDir + 'Game/b.jpg');
+  Files := Find();
+  Check((Length(Files) = 4) and (FindAvatar(Files, 'b.jpg', Replaced, true) = 4),
+        'avatars: the same picture with another name comes before another one with the same name');
 
   FillChar(Seen, SizeOf(Seen), 0);
   Good := true;
@@ -638,6 +649,18 @@ begin
   SDL_FreeSurface(Framed);
   SDL_FreeSurface(Image);
 
+  // as for a texture: the size becomes a power of two, the pixels stay
+  Image := SDL_CreateRGBSurface(0, 127, 127, 32, $000000FF, $0000FF00, $00FF0000, $FF000000);
+  SDL_FillRect(Image, nil, $800000FF);
+  Framed := CopyImage(Image);
+  FitImage(Framed, 128, 128);
+  Check((Framed^.w = 128) and (PLongWord(Framed^.pixels)^ = $800000FF) and
+        (PLongWord(PByte(Framed^.pixels) + 126 * Framed^.pitch + 126 * 4)^ = $800000FF) and
+        (PLongWord(PByte(Framed^.pixels) + 127 * 4)^ = 0),
+        'avatars: half transparent pixels are not darkened');
+  SDL_FreeSurface(Framed);
+  SDL_FreeSurface(Image);
+
   // pictures of phones are turned with a mark in the file
   WritePicture('User/turned.jpg', 100, 100, [RED, BLUE]);
   Picture := ReadFile('User/turned.jpg');
@@ -670,6 +693,7 @@ const
 var
   Digests: array[0..5] of string;
   Files: array[0..5] of UTF8String;
+  Shared: array[0..5] of boolean;
   I: integer;
 
   function Saved(const Section, Player: string): string;
@@ -688,23 +712,27 @@ begin
   begin
     Digests[I] := '';
     Files[I] := '';
+    Shared[I] := false;
   end;
 
   // logo, picture, logo for the second player
-  Ini.SavePlayers(4, NAMES, COLORS, LEVELS, Digests, Files);
+  Ini.SavePlayers(4, NAMES, COLORS, LEVELS, Digests, Files, Shared);
   CheckEquals('6', Saved('General', 'Players'), 'players: the number is saved where it is read');
   CheckEquals('', Saved('PlayerAvatar', 'P2') + Saved('PlayerAvatarFile', 'P2'), 'players: the logo is saved');
   Check(Ini.SingColor[0] = 6, 'players: the color for singing is the color of the player');
   Digests[1] := '0123';
   Files[1] := 'M'#$C3#$A4'x.jpg';
-  Ini.SavePlayers(1, NAMES, COLORS, LEVELS, Digests, Files);
+  Shared[1] := true;
+  Ini.SavePlayers(1, NAMES, COLORS, LEVELS, Digests, Files, Shared);
   CheckEquals('0123', Saved('PlayerAvatar', 'P2'), 'players: the picture is saved');
   CheckEquals(Files[1], Saved('PlayerAvatarFile', 'P2'), 'players: its name is saved');
+  Check((Saved('PlayerAvatarShared', 'P2') = '1') and (Saved('PlayerAvatarShared', 'P1') = '0') and
+        Ini.PlayerAvatarShared[1], 'players: its folder is saved');
   CheckEquals('', Saved('PlayerAvatar', 'P1') + Saved('PlayerAvatarFile', 'P1'), 'players: the other player keeps the logo');
   Check((Ini.PlayerAvatar[1] = '0123') and (Ini.PlayerAvatar[0] = ''), 'players: the picture is used at once');
   Digests[1] := '';
   Files[1] := '';
-  Ini.SavePlayers(1, NAMES, COLORS, LEVELS, Digests, Files);
+  Ini.SavePlayers(1, NAMES, COLORS, LEVELS, Digests, Files, Shared);
   CheckEquals('', Saved('PlayerAvatar', 'P2') + Saved('PlayerAvatarFile', 'P2'), 'players: back to the logo');
   Check((Ini.PlayerAvatar[1] = '') and (Ini.PlayerAvatarFile[1] = ''), 'players: also at once');
 end;

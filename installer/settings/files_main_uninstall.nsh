@@ -16,7 +16,7 @@
  RMDir /r "$INSTDIR\licenses"
 
 ; Own pictures of the players stay
- !insertmacro RemoveOldAvatars
+ !insertmacro RemoveOldAvatars "un."
  Delete "$INSTDIR\avatars\Readme.txt"
  RMDir "$INSTDIR\avatars"
 

@@ -320,8 +320,10 @@ uninstall-desktop:
 
 .PHONY: uninstall-data
 uninstall-data:
-# users add own pictures to these two folders: only remove the installed files
-	$(RM)     "$(DESTDIR)$(INSTALL_DATADIR)/avatars/Readme.txt"
+# users add own pictures to these two folders: only remove the installed files,
+# and nothing behind a symbolic link
+	test -L "$(DESTDIR)$(INSTALL_DATADIR)/avatars" || \
+	  $(RM) "$(DESTDIR)$(INSTALL_DATADIR)/avatars/Readme.txt"
 	-rmdir "$(DESTDIR)$(INSTALL_DATADIR)/avatars"
 	$(MAKE) RECURSIVE_SRC_DIR="$(USDXWP_GAME_DIR)/covers" \
             RECURSIVE_DST_DIR="$(DESTDIR)$(INSTALL_DATADIR)/covers" \
@@ -338,10 +340,14 @@ uninstall-data:
 	-rmdir "$(DESTDIR)$(INSTALL_DATADIR)"
 
 # removes the files that install-data-recursive has installed, and the folders
-# if they are empty then
+# if they are empty then. A folder that is a symbolic link stays as it is
 .PHONY: uninstall-data-recursive
 uninstall-data-recursive:
-	@for file in "$(RECURSIVE_SRC_DIR)"/*; do \
+	@if test -L "$(RECURSIVE_DST_DIR)"; then \
+	  echo "$(RECURSIVE_DST_DIR) is a symbolic link, nothing removed"; \
+	  exit 0; \
+	fi; \
+	for file in "$(RECURSIVE_SRC_DIR)"/*; do \
 	  filename=`basename "$$file"`; \
 	  if test -f "$$file"; then \
 	    echo "$(RM) \"$(RECURSIVE_DST_DIR)/$$filename\""; \

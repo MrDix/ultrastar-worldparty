@@ -205,7 +205,7 @@ var
   Copy: PSDL_Surface;
 begin
   FillChar(Result, SizeOf(Result), 0);
-  Copy := SDL_ConvertSurfaceFormat(Surface, SDL_PIXELFORMAT_ABGR8888, 0);
+  Copy := CopyImage(Surface);
   if Assigned(Copy) then
     Result := Self.SurfaceToTexture(Copy, TEXTURE_TYPE_TRANSPARENT, Name, Copy.W, Copy.H);
 end;

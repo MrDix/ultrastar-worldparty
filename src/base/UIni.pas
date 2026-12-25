@@ -116,9 +116,11 @@ type
       PlayerColor:    array[0..(IMaxPlayerCount-1)] of integer;
       TeamColor:      array[0..2] of integer;
 
-      // own picture: MD5 and name of the file, both empty for the player logo
+      // own picture: MD5 and name of the file, both empty for the player logo,
+      // and whether it is in the folder of the game
       PlayerAvatar:   array[0..(IMaxPlayerCount-1)] of string;
       PlayerAvatarFile: array[0..(IMaxPlayerCount-1)] of UTF8String;
+      PlayerAvatarShared: array[0..(IMaxPlayerCount-1)] of boolean;
       PlayerLevel:    array[0..(IMaxPlayerCount-1)] of integer;
 
       // Templates for Names Mod
@@ -258,7 +260,8 @@ type
         Colors: array of integer;
         Levels: array of integer;
         Avatars: array of string;
-        AvatarFiles: array of UTF8String
+        AvatarFiles: array of UTF8String;
+        AvatarShared: array of boolean
       );
       procedure SaveTeamColors();
       procedure SaveShowWebScore();
@@ -908,6 +911,7 @@ begin
     Self.SingColor[I] := Self.PlayerColor[I];
     PlayerAvatar[I] := IniFile.ReadString('PlayerAvatar', 'P'+IntToStr(I+1), '');
     PlayerAvatarFile[I] := IniFile.ReadString('PlayerAvatarFile', 'P'+IntToStr(I+1), '');
+    PlayerAvatarShared[I] := IniFile.ReadInteger('PlayerAvatarShared', 'P'+IntToStr(I+1), 0) = 1;
     PlayerLevel[I] := IniFile.ReadInteger('PlayerLevel', 'P'+IntToStr(I+1), 0);
   end;
 
@@ -1406,7 +1410,8 @@ procedure TIni.SavePlayers(
   Colors: array of integer;
   Levels: array of integer;
   Avatars: array of string;
-  AvatarFiles: array of UTF8String
+  AvatarFiles: array of UTF8String;
+  AvatarShared: array of boolean
 );
 var
   IniFile: TIniFile;
@@ -1419,6 +1424,7 @@ begin
     Self.Name[I] := Names[I];
     Self.PlayerAvatar[I] := Avatars[I];
     Self.PlayerAvatarFile[I] := AvatarFiles[I];
+    Self.PlayerAvatarShared[I] := AvatarShared[I];
     Self.PlayerColor[I] := Colors[I];
     Self.PlayerLevel[I] := Levels[I];
     Self.SingColor[I] := Colors[I];
@@ -1434,6 +1440,7 @@ begin
       IniFile.WriteString('Name', PlayerNumber, Self.Name[I]);
       IniFile.WriteString('PlayerAvatar', PlayerNumber, Self.PlayerAvatar[I]);
       IniFile.WriteString('PlayerAvatarFile', PlayerNumber, Self.PlayerAvatarFile[I]);
+      IniFile.WriteInteger('PlayerAvatarShared', PlayerNumber, Ord(Self.PlayerAvatarShared[I]));
       IniFile.WriteString('PlayerColor', PlayerNumber, IntToStr(Self.PlayerColor[I]));
       IniFile.WriteInteger('PlayerLevel', PlayerNumber, Self.PlayerLevel[I]);
     end;

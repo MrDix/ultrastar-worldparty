@@ -13,7 +13,7 @@ ${LangFileString} oninit_installagain "Bist du sicher, dass du es erneut install
 ${LangFileString} oninit_alreadyinstalled "ist bereits installiert"
 ${LangFileString} oninit_closeWorldParty "kann nicht während der Laufzeit deinstalliert werden. Soll es geschlossen werden?"
 ${LangFileString} oninit_updateWorldParty "Möchtest du das Programm aktualisieren von"
-${LangFileString} oninit_uninstall "Möchtest du die alte Version entfernen? (empfohlen)"
+${LangFileString} install_gameruns "Das Spiel kann nicht ersetzt werden, wahrscheinlich läuft es noch. Schließe es und versuche es erneut."
 
 ${LangFileString} update_connect "Mit dem Internet verbinden und nach aktueller Version suchen"
 ${LangFileString} button_next "Weiter >"

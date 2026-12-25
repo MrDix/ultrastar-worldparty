@@ -357,17 +357,19 @@ var
   Avatar: UAvatarFiles.TAvatarFile;
   Avatars: array [0..UIni.IMaxPlayerCount-1] of string;
   AvatarFiles: array [0..UIni.IMaxPlayerCount-1] of UTF8String;
+  AvatarShared: array [0..UIni.IMaxPlayerCount-1] of boolean;
 begin
   for I := 0 to UIni.IMaxPlayerCount - 1 do
   begin
     Avatar := UAvatars.GetAvatarsList().GetFile(Self.PlayerAvatars[I]);
     Avatars[I] := Avatar.MD5;
     AvatarFiles[I] := Avatar.Name;
+    AvatarShared[I] := Avatar.Shared;
   end;
   for I := 0 to StrToInt(UIni.IPlayers[Self.CountIndex]) - 1 do
     Self.Colors[I] := Self.Num[I];
 
-  UIni.Ini.SavePlayers(Self.CountIndex, Self.PlayerNames, Self.Colors, Self.PlayerLevel, Avatars, AvatarFiles);
+  UIni.Ini.SavePlayers(Self.CountIndex, Self.PlayerNames, Self.Colors, Self.PlayerLevel, Avatars, AvatarFiles, AvatarShared);
   UAvatars.GetAvatarsList().LoadConfig();
 end;
 

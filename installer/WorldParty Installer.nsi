@@ -373,9 +373,30 @@ FunctionEnd
 ;-----------------
 ; MAIN COMPONENTS 
 ;-----------------
+
+; Windows does not allow to write to the file of a program that is running. Then
+; the installer stops before anything is changed.
+!macro StopIfRunning File
+retry_${File}:
+	${If} ${FileExists} "$INSTDIR\${File}.exe"
+		ClearErrors
+		FileOpen $R0 "$INSTDIR\${File}.exe" a ; does not change the file
+		${If} ${Errors}
+			MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(install_gameruns)" \
+				/SD IDCANCEL IDRETRY retry_${File}
+			SetErrorLevel 2
+			Abort "$(install_gameruns)"
+		${EndIf}
+		FileClose $R0
+	${EndIf}
+!macroend
+
 Section Install
 
 	SectionIn RO
+	!insertmacro StopIfRunning ${exe}
+	!insertmacro StopIfRunning ${exe_debug}
+
 	SetOutPath $INSTDIR
 	SetOverwrite try
 
@@ -509,9 +530,9 @@ Function .onInit
 
 
 continue:
-	ReadRegStr $R2 "${PRODUCT_UNINST_ROOT_KEY}" "${PRODUCT_UNINST_KEY}" 'UninstallString'
-	MessageBox MB_YESNO|MB_ICONEXCLAMATION "$(oninit_uninstall)" /SD IDNO IDNO done
-	ExecWait '"$R2" _?=$INSTDIR'
+	; The new version is installed over the old one. The uninstaller of the old
+	; version is never started: up to version 24.09 it removes the whole folder
+	; avatars with the own pictures of the players.
 
 done:
 

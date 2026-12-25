@@ -393,15 +393,19 @@ begin
     Prev := nil;
     Cur  := EventList;
 
-    while (Cur <> nil) and (CompareStr(Cur.Event.Name, EventHandles[hEvent]) < 0) do
+    // not by name, two events can have the same one
+    while (Cur <> nil) and (Cur.Event.Handle <> hEvent) do
     begin
       Prev := Cur;
       Cur  := Prev.Next;
     end;
 
-    if (Cur <> nil) and (Cur.Event.Name = EventHandles[hEvent]) then
+    if (Cur <> nil) then
     begin // delete if found
-      Prev.Next := Cur.Next; // remove from list
+      if (Prev <> nil) then
+        Prev.Next := Cur.Next // remove from list
+      else // first item
+        EventList := Cur.Next;
       Dispose(Cur); // free memory
     end;
 

@@ -13,7 +13,7 @@ ${LangFileString} oninit_installagain "Jesteś pewien, że chcesz zainstalować 
 ${LangFileString} oninit_alreadyinstalled "jest już zainstalowany"
 ${LangFileString} oninit_closeWorldParty "nie może być odinstalowany dopóki jest uruchomiony! Czy chcesz go zamknąć?"
 ${LangFileString} oninit_updateWorldParty "Czy chcesz zaktualizować instalację z:"
-${LangFileString} oninit_uninstall "Czy chcesz odinstalować starą wersję? (rekomendowane)"
+${LangFileString} install_gameruns "Nie można zastąpić gry, prawdopodobnie jest nadal uruchomiona. Zamknij ją i spróbuj ponownie."
 
 ${LangFileString} update_connect "Sprawdź połączenie z Internetem i sprawdź nowe wersje"
 ${LangFileString} button_next "Dalej >"

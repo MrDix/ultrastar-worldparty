@@ -112,9 +112,15 @@ begin
     if Image = nil then //broken file
       Continue;
 
+    Self.Textures[Used] := UTexture.Texture.CreateTexture(Image, Self.Files[I].FileName);
+    if Self.Textures[Used].TexNum = 0 then
+    begin
+      SDL_FreeSurface(Image);
+      Continue;
+    end;
+
     Self.Files[Used] := Self.Files[I];
     Self.Images[Used] := Image;
-    Self.Textures[Used] := UTexture.Texture.CreateTexture(Image, Self.Files[I].FileName);
     Inc(Used);
   end;
   SetLength(Self.Files, Used);
@@ -140,6 +146,7 @@ begin
   begin
     Result.Name := '';
     Result.MD5 := '';
+    Result.Shared := false;
     Result.FileName := nil;
   end;
 end;
@@ -154,7 +161,8 @@ end;
 
 function TAvatarList.GetSaved(Player: integer): integer;
 begin
-  Result := UAvatarFiles.FindAvatar(Self.Files, UIni.Ini.PlayerAvatarFile[Player], UIni.Ini.PlayerAvatar[Player]);
+  Result := UAvatarFiles.FindAvatar(Self.Files, UIni.Ini.PlayerAvatarFile[Player], UIni.Ini.PlayerAvatar[Player],
+    UIni.Ini.PlayerAvatarShared[Player]);
 end;
 
 function TAvatarList.GetPlayers(): TAvatarPlayerTextures;
@@ -192,8 +200,11 @@ begin
       begin
         Self.FramedTextures[I] := UTexture.Texture.CreateTexture(Framed, Self.Files[Number - 1].FileName);
         SDL_FreeSurface(Framed);
-        Self.AvatarPlayerTextures[I] := Self.FramedTextures[I];
-        Continue;
+        if Self.FramedTextures[I].TexNum <> 0 then
+        begin
+          Self.AvatarPlayerTextures[I] := Self.FramedTextures[I];
+          Continue;
+        end;
       end;
     end;
 
@@ -214,6 +225,9 @@ begin
   UThemes.Theme.ThemeScoreLoad();
   if Assigned(UGraphic.ScreenScore) then
   begin
+    //the menus only have the addresses of these variables, not the screens
+    FreeAndNil(UGraphic.ScreenScore);
+    FreeAndNil(UGraphic.ScreenSing);
     UGraphic.ScreenScore := UScreenScore.TScreenScore.Create();
     UGraphic.ScreenSing := UScreenSingController.TScreenSingController.Create();
   end;
