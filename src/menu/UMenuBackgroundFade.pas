@@ -92,9 +92,7 @@ end;
 
 destructor  TMenuBackgroundFade.Destroy;
 begin
-  //Why isn't there any Tex.free method?
-  {if UseTexture then
-    FreeandNil(Tex); }
+  Texture.UnLoadTexture(Tex);
   inherited;
 end;
 

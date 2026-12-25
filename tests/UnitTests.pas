@@ -545,7 +545,7 @@ var
   I, Entries, Target, Count, Number: integer;
   Good: boolean;
   Seen: array[1..3] of boolean;
-  Saved, Kept, Chosen: TAvatarFile;
+  Saved, Kept, Chosen, Moved: TAvatarFile;
 
   { what a profile save without choosing a picture would write }
   function IsKept(): boolean;
@@ -654,6 +654,33 @@ begin
   WriteFile('User/both.jpg', ReadFile('Game/both.jpg'));
   Files := Find();
   Check((Length(Files) = 5) and IsShown(3) and IsKept(), 'avatars: both change to the same picture');
+  // the picture is moved to the other folder, then renamed, then replaced
+  Moved := Saved;
+  DeleteFile(TestDir + 'Game/both.jpg');
+  WriteFile('User/both.jpg', Picture);
+  Files := Find();
+  Number := FindAvatar(Files, Moved.Name, Moved.MD5, Moved.Shared);
+  Moved := AvatarToSave(Moved, Files[Number - 1], false);
+  Check((Moved.Name = 'both.jpg') and not Moved.Shared and (Moved.MD5 = Saved.MD5),
+        'avatars: the folder of a moved picture is saved');
+  WriteFile('User/new.jpg', Picture);
+  DeleteFile(TestDir + 'User/both.jpg');
+  Files := Find();
+  Number := FindAvatar(Files, Moved.Name, Moved.MD5, Moved.Shared);
+  Moved := AvatarToSave(Moved, Files[Number - 1], false);
+  Check((Moved.Name = 'new.jpg') and (Moved.MD5 = Saved.MD5), 'avatars: the name of a renamed picture is saved');
+  WritePicture('User/new.jpg', 100, 100, [RED, BLUE]);
+  Files := Find();
+  Number := FindAvatar(Files, Moved.Name, Moved.MD5, Moved.Shared);
+  Check((Number > 0) and (Files[Number - 1].Name = 'new.jpg'), 'avatars: so it can be replaced after that');
+  Kept := AvatarToSave(Moved, Files[Number - 1], false);
+  Check((Kept.Name = 'new.jpg') and (Kept.MD5 = Moved.MD5), 'avatars: another content is not saved as the choice');
+  DeleteFile(TestDir + 'User/new.jpg');
+  Files := Find();
+  Check(FindAvatar(Files, Moved.Name, Moved.MD5, Moved.Shared) = 0, 'avatars: the renamed picture is missing');
+  Kept := AvatarToSave(Moved, Default(TAvatarFile), false);
+  Check((Kept.Name = 'new.jpg') and (Kept.MD5 = Moved.MD5), 'avatars: then it stays the choice');
+
   // an older version has saved only the MD5
   Kept := Default(TAvatarFile);
   Kept.MD5 := Saved.MD5;

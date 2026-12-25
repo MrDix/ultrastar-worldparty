@@ -136,6 +136,7 @@ type
       property SelectedOption: integer read SelectOptInt write SetSelectOpt;
       procedure Draw;
       constructor Create;
+      destructor Destroy; override;
 
       //Automatically Generate Lines (Texts)
       procedure genLines;
@@ -192,6 +193,14 @@ begin
   Self.Tex_SelectS_ArrowL.H :=17;
   Self.Tex_SelectS_ArrowR.W :=15;
   Self.Tex_SelectS_ArrowR.H :=17;
+end;
+
+destructor TSelectSlide.Destroy;
+begin
+  // the other textures belong to the screen
+  UTexture.Texture.UnLoadTexture(Self.Tex_SelectS_ArrowL);
+  UTexture.Texture.UnLoadTexture(Self.Tex_SelectS_ArrowR);
+  inherited;
 end;
 
 procedure TSelectSlide.SetSelect(Value: boolean);

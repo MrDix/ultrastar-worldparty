@@ -71,9 +71,9 @@ function FindAvatar(const Files: TAvatarFiles; const Name: UTF8String; const MD5
   Shared: boolean = false): integer;
 { What has to be saved for a player. Only a picture (or the logo, then Picture is
   empty) that the player has chosen replaces the saved one. Otherwise the saved
-  one stays as it is, even if its file is missing or has changed. The same
-  goes for its folder if the player has chosen the same picture again. An older
-  version has saved only the MD5: name and folder are added when it is found }
+  one stays as it is, even if its file is missing or has changed. Only if the
+  same picture has another name or folder now, or an older version has saved
+  only the MD5, the current name and folder are saved }
 function AvatarToSave(const Saved, Picture: TAvatarFile; Chosen: boolean): TAvatarFile;
 { a random own picture, another one than the current if there is one, or the
   current number if there are no own pictures }
@@ -292,14 +292,17 @@ begin
 end;
 
 function AvatarToSave(const Saved, Picture: TAvatarFile; Chosen: boolean): TAvatarFile;
+var
+  Same: boolean;
 begin
-  if not Chosen and (Saved.Name = '') and (Saved.MD5 <> '') and (Picture.MD5 = Saved.MD5) then
-    Result := Picture
-  else if not Chosen or
-    ((Picture.Name = Saved.Name) and (Picture.MD5 = Saved.MD5) and IsInFolder(Picture, Saved.Shared)) then
+  Same := (Saved.MD5 <> '') and (Picture.MD5 = Saved.MD5);
+  // the same file can be in both folders, then the saved folder stays
+  if Same and (Picture.Name = Saved.Name) and IsInFolder(Picture, Saved.Shared) then
     Result := Saved
+  else if Chosen or Same then
+    Result := Picture
   else
-    Result := Picture;
+    Result := Saved;
 end;
 
 function RandomAvatar(Count, Current: integer): integer;

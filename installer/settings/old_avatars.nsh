@@ -5,7 +5,8 @@
 ; Up to version 24.09 the game had 56 player pictures. Only these files are
 ; removed, never other pictures in the folder: they belong to the user. A file
 ; is only removed if its name, size and MD5 are those of an old picture. If one
-; of the calls fails, the file stays. The game does not show the old pictures
+; of the calls fails, the file stays. It is open from the check to the removal,
+; so nothing can replace it in between. The game does not show the old pictures
 ; anyway. The list is checked by tests/check_old_avatars.py
 
 !macro RemoveOldAvatarFunction UN
@@ -15,12 +16,13 @@
     Exch $R1 ; size
     Exch 2
     Exch $R0 ; name
-    Push $0  ; file, then provider
+    Push $0  ; provider
     Push $1  ; buffer
     Push $2  ; number of bytes, then address and value of a byte
     Push $3  ; result of a call, then position
     Push $4  ; hash
     Push $5  ; MD5 of the file
+    Push $6  ; file
 
     StrCpy $R0 "$INSTDIR\avatars\$R0"
     StrCpy $5 ""
@@ -28,11 +30,10 @@
       System::Alloc 65536 ; all old pictures are smaller
       Pop $1
       StrCpy $2 0
-      ; GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING
-      System::Call 'kernel32::CreateFile(t R0, i 0x80000000, i 1, i 0, i 3, i 0, i 0) i.r0'
-      ${If} $0 <> -1
-        System::Call 'kernel32::ReadFile(i r0, i r1, i 65536, *i .r2, i 0) i.r3'
-        System::Call 'kernel32::CloseHandle(i r0)'
+      ; GENERIC_READ and DELETE, FILE_SHARE_READ, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT
+      System::Call 'kernel32::CreateFile(t R0, i 0x80010000, i 1, i 0, i 3, i 0x200000, i 0) i.r6'
+      ${If} $6 <> -1
+        System::Call 'kernel32::ReadFile(i r6, i r1, i 65536, *i .r2, i 0) i.r3'
         ${If} $3 = 0
           StrCpy $2 0
         ${EndIf}
@@ -61,12 +62,18 @@
           System::Call 'advapi32::CryptReleaseContext(i r0, i 0)'
         ${EndIf}
       ${EndIf}
-      System::Free $1
       ${If} $5 == $R2
-        Delete "$R0"
+        ; FileDispositionInfo with DeleteFile = 1: this file is removed when it is closed
+        System::Call '*$1(&i1 1)'
+        System::Call 'kernel32::SetFileInformationByHandle(i r6, i 4, i r1, i 1)'
       ${EndIf}
+      ${If} $6 <> -1
+        System::Call 'kernel32::CloseHandle(i r6)'
+      ${EndIf}
+      System::Free $1
     ${EndIf}
 
+    Pop $6
     Pop $5
     Pop $4
     Pop $3
