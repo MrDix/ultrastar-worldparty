@@ -666,19 +666,12 @@ begin
   {$IFDEF MSWINDOWS}
   Result := Source.Rename(Target); // never replaces a file
   {$ELSE}
-  // Renaming would replace a file that was created in the meantime
-  Result := fpLink(PChar(Source.ToNative()), PChar(Target.ToNative())) = 0;
+  // Renaming replaces a file. That is why the name is reserved with an empty file
+  // of our own, only this one is replaced.
+  Result := CreateNewFile(Target);
   if Result then
   begin
-    Result := Source.DeleteFile();
-    if not Result then // not allowed, the file keeps its old name
-      Target.DeleteFile();
-  end
-  else if (fpGetErrno() <> ESysEEXIST) and CreateNewFile(Target) then
-  begin
-    // A file system without links, for example of a memory card. The name was
-    // reserved with an empty file of our own, only this one is replaced.
-    Result := Source.Rename(Target);
+    Result := fpRename(PChar(Source.ToNative()), PChar(Target.ToNative())) = 0;
     if not Result then
       Target.DeleteFile();
   end;
@@ -812,7 +805,15 @@ begin
   for I := 0 to High(Sources) do
     if Result and Sources[I].Exists() then
     begin
-      Result := IsPicture(Sources[I]) and MoveToSubfolder(Sources[I], Targets[I]);
+      Result := IsPicture(Sources[I]);
+      if Result then
+      begin
+        Result := MoveToSubfolder(Sources[I], Targets[I]);
+        if not Result then
+          Targets[I] := nil; // nothing was moved
+      end;
+      // another program can have replaced it in the last moment
+      Result := Result and IsPicture(Targets[I]);
       if Result then
         Log.LogStatus('"' + Sources[I].ToNative() + '" is now "' + Targets[I].ToNative() + '"', 'MoveToDeleted')
       else
@@ -823,7 +824,7 @@ begin
 
   if not Result then
     for I := 0 to High(Sources) do
-      if (Targets[I] <> nil) and not Sources[I].Exists() and not MoveToNewName(Targets[I], Sources[I]) then
+      if (Targets[I] <> nil) and not MoveToNewName(Targets[I], Sources[I]) then
         Log.LogError('Cannot move "' + Targets[I].ToNative() + '" back', 'MoveToDeleted');
 end;
 

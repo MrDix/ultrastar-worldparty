@@ -948,6 +948,15 @@ begin
         not Has('Trash/user/deleted/changed.jpg'), 'deleted: another picture with this name stays');
 
   {$IFDEF UNIX}
+  // After the move this link leads to nowhere, like a file that was replaced
+  // while it was moved
+  WriteFile('Trash/link/files/real.jpg', Content);
+  Check(fpSymlink('files/real.jpg', PChar(TestDir + 'Trash/link/a.jpg')) = 0, 'deleted: a link');
+  Shared := Path(TestDir + 'Trash/link');
+  Check(ReadAvatarFile(Shared.Append('a.jpg'), Avatar) and not MoveToDeleted([User, Shared], Avatar) and
+        (fpReadLink(TestDir + 'Trash/link/a.jpg') = 'files/real.jpg') and Has('Trash/link/files/real.jpg') and
+        (fpReadLink(TestDir + 'Trash/link/deleted/a.jpg') = ''), 'deleted: what is not the picture after the move goes back');
+
   if fpGetUID() <> 0 then
   begin
     WriteFile('Trash/locked/a.jpg', Content);
@@ -987,11 +996,11 @@ begin
   WriteFile('Trash/oneway/deleted/old.jpg', 'x');
   Check((Count() = 1) and not Files[0].Shared and Files[0].AlsoShared, 'deleted: both copies are one picture');
   Avatar := Files[0];
-  Check(ExecuteProcess('icacls.exe', ['"' + ExcludeTrailingPathDelimiter(User.ToNative()) + '"', '/q', '/deny', '*S-1-1-0:(WD)']) = 0,
+  Check(ExecuteProcess('icacls.exe', [ExcludeTrailingPathDelimiter(User.ToNative()), '/q', '/deny', '*S-1-1-0:(WD)']) = 0,
         'deleted: a folder without new files');
   Check(not MoveToDeleted([User, Shared], Avatar) and not Has('Trash/oneway/same.jpg') and
         Has('Trash/oneway/deleted/same.jpg') and Has('Trash/readonly/same.jpg'), 'deleted: one of two files is left');
-  ExecuteProcess('icacls.exe', ['"' + ExcludeTrailingPathDelimiter(User.ToNative()) + '"', '/q', '/remove:d', '*S-1-1-0']);
+  ExecuteProcess('icacls.exe', [ExcludeTrailingPathDelimiter(User.ToNative()), '/q', '/remove:d', '*S-1-1-0']);
   Check((Count() = 1) and Files[0].Shared and (FindAvatar(Files, Avatar.Name, Avatar.MD5, Avatar.Shared) = 1),
         'deleted: the players keep this one');
   {$ENDIF}
