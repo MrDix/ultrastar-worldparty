@@ -320,14 +320,32 @@ uninstall-desktop:
 
 .PHONY: uninstall-data
 uninstall-data:
-# users add own pictures to these two folders: only remove the installed files,
-# and nothing behind a symbolic link
-	test -L "$(DESTDIR)$(INSTALL_DATADIR)/avatars" || \
-	  $(RM) "$(DESTDIR)$(INSTALL_DATADIR)/avatars/Readme.txt"
-	-rmdir "$(DESTDIR)$(INSTALL_DATADIR)/avatars"
-	$(MAKE) RECURSIVE_SRC_DIR="$(USDXWP_GAME_DIR)/covers" \
-            RECURSIVE_DST_DIR="$(DESTDIR)$(INSTALL_DATADIR)/covers" \
-            uninstall-data-recursive
+# Users add own pictures to avatars and covers: only remove the installed files
+# and empty folders, and nothing behind a symbolic link. "enter" checks where it
+# is after the change of the directory. The files are removed by names relative
+# to it, so it does not matter if a path is replaced by a link in the meantime.
+# "env pwd" asks the system, the pwd of a shell can trust the path.
+	@source=`cd "$(USDXWP_GAME_DIR)" && pwd` || exit 1; \
+	enter() { \
+	  expected=`env pwd -P`/$$1; \
+	  cd "./$$1" 2>/dev/null && test "`env pwd -P`" = "$$expected"; \
+	}; \
+	remove() ( \
+	  enter "$$2" || exit 0; \
+	  for file in "$$1"/*; do \
+	    name=`basename "$$file"`; \
+	    if test -d "$$file"; then \
+	      remove "$$file" "$$name" || exit 1; \
+	      rmdir "./$$name" 2>/dev/null; \
+	    else \
+	      $(RM) "./$$name" || exit 1; \
+	    fi; \
+	  done \
+	); \
+	cd "$(DESTDIR)$(INSTALL_DATADIR)" || exit 0; \
+	(enter avatars || exit 0; $(RM) ./Readme.txt) || exit 1; \
+	remove "$$source/covers" covers || exit 1; \
+	rmdir ./avatars ./covers 2>/dev/null; true
 	$(RM_REC) "$(DESTDIR)$(INSTALL_DATADIR)/fonts"
 	$(RM_REC) "$(DESTDIR)$(INSTALL_DATADIR)/languages"
 	$(RM_REC) "$(DESTDIR)$(INSTALL_DATADIR)/resources"
@@ -338,28 +356,6 @@ uninstall-data:
 	$(RM_REC) "$(DESTDIR)$(INSTALL_DATADIR)/webs"
 	$(RM)     "$(DESTDIR)$(INSTALL_DATADIR)/LICENSE"
 	-rmdir "$(DESTDIR)$(INSTALL_DATADIR)"
-
-# removes the files that install-data-recursive has installed, and the folders
-# if they are empty then. A folder that is a symbolic link stays as it is
-.PHONY: uninstall-data-recursive
-uninstall-data-recursive:
-	@if test -L "$(RECURSIVE_DST_DIR)"; then \
-	  echo "$(RECURSIVE_DST_DIR) is a symbolic link, nothing removed"; \
-	  exit 0; \
-	fi; \
-	for file in "$(RECURSIVE_SRC_DIR)"/*; do \
-	  filename=`basename "$$file"`; \
-	  if test -f "$$file"; then \
-	    echo "$(RM) \"$(RECURSIVE_DST_DIR)/$$filename\""; \
-	    $(RM) "$(RECURSIVE_DST_DIR)/$$filename" || exit 1; \
-	  fi; \
-	  if test -d "$$file"; then \
-	    $(MAKE) RECURSIVE_SRC_DIR="$$file" \
-	            RECURSIVE_DST_DIR="$(RECURSIVE_DST_DIR)/$$filename" \
-	            uninstall-data-recursive || exit 1; \
-	  fi; \
-	done
-	-rmdir "$(RECURSIVE_DST_DIR)"
 
 .PHONY: uninstall-exec
 uninstall-exec:

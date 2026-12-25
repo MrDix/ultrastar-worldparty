@@ -52,6 +52,9 @@ type
       function Count(): integer; // own pictures
       function GetFile(Number: integer): TAvatarFile; // empty for the logo
       function GetTexture(Number: integer): TTexture;
+      { What is saved for the player (from 0) in the settings, the file can be
+        missing }
+      function GetSavedFile(Player: integer): TAvatarFile;
       { number of the saved picture of the player (from 0), 0 for the logo }
       function GetSaved(Player: integer): integer;
       function GetPlayers(): TAvatarPlayerTextures;
@@ -147,8 +150,17 @@ begin
     Result.Name := '';
     Result.MD5 := '';
     Result.Shared := false;
+    Result.AlsoShared := false;
     Result.FileName := nil;
   end;
+end;
+
+function TAvatarList.GetSavedFile(Player: integer): TAvatarFile;
+begin
+  Result := Self.GetFile(0);
+  Result.Name := UIni.Ini.PlayerAvatarFile[Player];
+  Result.MD5 := UIni.Ini.PlayerAvatar[Player];
+  Result.Shared := UIni.Ini.PlayerAvatarShared[Player];
 end;
 
 function TAvatarList.GetTexture(Number: integer): TTexture;

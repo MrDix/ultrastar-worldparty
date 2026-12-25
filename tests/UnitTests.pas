@@ -545,6 +545,26 @@ var
   I, Entries, Target, Count: integer;
   Good: boolean;
   Seen: array[1..3] of boolean;
+  Saved, Kept: TAvatarFile;
+
+  { what a profile save without choosing a picture would write }
+  function IsKept(): boolean;
+  var
+    Number: integer;
+    Shown: TAvatarFile;
+  begin
+    Number := FindAvatar(Files, Saved.Name, Saved.MD5, Saved.Shared);
+    Shown := Default(TAvatarFile);
+    if Number > 0 then
+      Shown := Files[Number - 1];
+    Kept := AvatarToSave(Saved, Shown, false);
+    Result := (Kept.Name = Saved.Name) and (Kept.MD5 = Saved.MD5) and (Kept.Shared = Saved.Shared);
+  end;
+
+  function IsShown(Number: integer): boolean;
+  begin
+    Result := FindAvatar(Files, Saved.Name, Saved.MD5, Saved.Shared) = Number;
+  end;
 
   function Find(): TAvatarFiles;
   begin
@@ -598,8 +618,9 @@ begin
         'avatars: two pictures with the same name');
   Check(not Files[1].Shared and Files[2].Shared, 'avatars: the folder of the picture is known');
   Check((FindAvatar(Files, 'b.jpg', '0123') = 2) and (FindAvatar(Files, 'b.jpg', '0123', true) = 3) and
-        (FindAvatar(Files, 'c.jpeg', '0123') = 4) and (FindAvatar(Files, 'A'#$C3#$A4'.JPG', '0123', true) = 1),
-        'avatars: a replaced picture is rather one in the same folder');
+        (FindAvatar(Files, 'c.jpeg', '0123') = 0) and (FindAvatar(Files, 'C.jpeg', '0123', true) = 4) and
+        (FindAvatar(Files, 'A'#$C3#$A4'.JPG', '0123', true) = 0),
+        'avatars: only a picture in the same folder replaces another one');
   // the saved picture of the game was renamed, another one of the user has its old name
   Replaced := Files[2].MD5;
   WriteFile('Game/renamed.jpg', ReadFile('Game/b.jpg'));
@@ -607,6 +628,49 @@ begin
   Files := Find();
   Check((Length(Files) = 4) and (FindAvatar(Files, 'b.jpg', Replaced, true) = 4),
         'avatars: the same picture with another name comes before another one with the same name');
+
+  // The player has chosen the picture of the game. Later the user gets the same
+  // file, then both change, or the picture of the game is missing for a while
+  WritePicture('Game/both.jpg', 100, 100, [GREEN, RED]);
+  Files := Find();
+  Saved := Files[2];
+  Check((Saved.Name = 'both.jpg') and Saved.Shared and not Saved.AlsoShared and IsShown(3),
+        'avatars: a picture of the game is chosen');
+  Picture := ReadFile('Game/both.jpg');
+  WriteFile('User/both.jpg', Picture);
+  Files := Find();
+  Check((Length(Files) = 5) and (Files[2].Name = 'both.jpg') and not Files[2].Shared and Files[2].AlsoShared and
+        IsShown(3) and IsKept(), 'avatars: the same file of the user is shown once and changes nothing');
+  Kept := AvatarToSave(Saved, Files[2], true);
+  Check(Kept.Shared, 'avatars: also if the player selects the same picture again');
+  Kept := AvatarToSave(Files[2], Files[2], true);
+  Check(not Kept.Shared, 'avatars: the same for the one of the user');
+  WritePicture('User/both.jpg', 100, 100, [RED]);
+  WritePicture('Game/both.jpg', 100, 100, [BLUE, RED]);
+  Files := Find();
+  Check((Length(Files) = 6) and IsShown(4) and Files[3].Shared and
+        (Files[3].Name = 'both.jpg') and IsKept(), 'avatars: then both change, the one of the game is used');
+  WriteFile('User/both.jpg', ReadFile('Game/both.jpg'));
+  Files := Find();
+  Check((Length(Files) = 5) and IsShown(3) and IsKept(), 'avatars: both change to the same picture');
+  DeleteFile(TestDir + 'Game/both.jpg');
+  WritePicture('User/both.jpg', 100, 100, [RED]);
+  Files := Find();
+  Check((Length(Files) = 5) and IsShown(0) and IsKept(),
+        'avatars: another picture with the same name in the other folder is not used');
+  Kept := AvatarToSave(Saved, Default(TAvatarFile), true);
+  Check((Kept.Name = '') and (Kept.MD5 = '') and not Kept.Shared, 'avatars: but the logo can be chosen');
+  Kept := AvatarToSave(Saved, Files[2], true);
+  Check((Kept.MD5 = Files[2].MD5) and not Kept.Shared, 'avatars: or the other picture');
+  WriteFile('Game/both.jpg', Picture);
+  Files := Find();
+  Check((Length(Files) = 6) and IsShown(4) and (Files[3].MD5 = Saved.MD5), 'avatars: the picture is back with its file');
+  DeleteFile(TestDir + 'Game/both.jpg');
+  DeleteFile(TestDir + 'User/both.jpg');
+  // one folder for both: the saved folder does not matter
+  Files := FindAvatarFiles([Path(TestDir + 'User'), Path(TestDir + 'User')]);
+  Check((FindAvatar(Files, 'b.jpg', '0123', true) = 2) and (FindAvatar(Files, 'b.jpg', '0123') = 2),
+        'avatars: portable, a replaced picture is found');
 
   FillChar(Seen, SizeOf(Seen), 0);
   Good := true;

@@ -399,8 +399,33 @@ Section Install
 	SectionIn RO
 	!insertmacro StopIfRunning ${exe}
 	!insertmacro StopIfRunning ${exe_debug}
+	!insertmacro StopIfRunning ${exeuninstall}
 
 	SetOutPath $INSTDIR
+
+	; The uninstaller comes first: that of an old version must not stay when the
+	; new one is registered, it removes own pictures of the players. The old file
+	; is replaced in one step by a complete new one, or nothing is changed.
+	ClearErrors
+	WriteUninstaller "$INSTDIR\${exeuninstall}.new.exe"
+	StrCpy $R0 0
+	${IfNot} ${Errors}
+		${For} $R1 1 10 ; a virus scanner may have just opened one of the files
+			; 1: MOVEFILE_REPLACE_EXISTING
+			System::Call 'kernel32::MoveFileEx(t "$INSTDIR\${exeuninstall}.new.exe", t "$INSTDIR\${exeuninstall}.exe", i 1) i.R0'
+			${If} $R0 <> 0
+				${Break}
+			${EndIf}
+			Sleep 500
+		${Next}
+	${EndIf}
+	${If} $R0 = 0
+		Delete "$INSTDIR\${exeuninstall}.new.exe"
+		MessageBox MB_OK|MB_ICONEXCLAMATION "$(install_gameruns)" /SD IDOK
+		SetErrorLevel 2
+		Abort "$(install_gameruns)"
+	${EndIf}
+
 	SetOverwrite try
 
 	Call DetermineUserDataDir
@@ -428,9 +453,7 @@ Section Install
 	; Vista Game Explorer:
 	; (removed due to incompatibility with Windows 7, needs rewrite)
 
-	; Create Uninstaller:
-
-	WriteUninstaller "$INSTDIR\${exeuninstall}.exe"
+	; Register the new version:
 
 	WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}" "DisplayName" "${name}"
 	WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}" "DisplayIcon" "$INSTDIR\${exe}.exe"

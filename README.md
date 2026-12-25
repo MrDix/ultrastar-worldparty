@@ -104,8 +104,9 @@ the first choice:
 - Any size works. The game shows the square in the middle of the picture, with
   a frame in the color of the player while singing and in the scores.
 - A picture that gets another name, or that is replaced by another one with the
-  same name, stays selected. A player whose picture is missing gets the
-  logo.
+  same name in the same folder, stays selected. A player whose picture is
+  missing gets the logo, and the picture again when the file is back. Only the
+  selection of another picture or of the logo in the profile changes that.
 - Files that are damaged, larger than 64 MB or have more than 64 megapixels
   are skipped, see the log file.
 
@@ -113,7 +114,9 @@ Pictures in the folder `avatars` of the game, where older versions looked for
 them, still work. The player pictures that came with older versions are not
 shown any more, and the installer for Windows removes them. To update on Windows,
 install the new version over the old one: the uninstaller of version 24.09 and
-older removes the whole folder, own pictures included.
+older removes the whole folder, own pictures included. The installer replaces
+this uninstaller first. If that is not possible, it stops without changing
+the old version.
 
 In party mode, all singers have the logo in the color of their team, in a
 tournament in the color of their side.

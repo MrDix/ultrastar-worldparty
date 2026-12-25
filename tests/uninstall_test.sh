@@ -64,3 +64,27 @@ make uninstall DESTDIR="$dest" >>"$dest.log" 2>&1 || { cat "$dest.log"; exit 1; 
 [ -n "$before" ] && [ "$(find "$other" -type f | sort)" = "$before" ] || fail "files behind symbolic links are kept"
 [ "$(count_files)" = 0 ] || fail "all files are removed"
 echo "ok       nothing behind a symbolic link is removed"
+
+# 4. a folder is replaced by a symbolic link at the last moment: this command is
+# used instead of rm and does that before the first file in it is removed
+mv "$data" "$dest.links" # what is left of 3.
+make install DESTDIR="$dest" >>"$dest.log" 2>&1 || { cat "$dest.log"; exit 1; }
+cat >"$dest.rm" <<'EOF'
+#!/bin/sh
+case "$*" in
+  *NoCover.jpg*)
+    if [ ! -L "$DATA/covers/Common" ]; then
+      mv "$DATA/covers/Common" "$DATA/moved"
+      ln -s "$PERSONAL" "$DATA/covers/Common"
+    fi;;
+esac
+exec rm -f "$@"
+EOF
+chmod +x "$dest.rm"
+mkdir "$dest.personal"
+echo own >"$dest.personal/NoCover.jpg"
+DATA="$data" PERSONAL="$dest.personal" make uninstall DESTDIR="$dest" RM="$dest.rm" RM_REC="rm -rf" \
+  >>"$dest.log" 2>&1 || { cat "$dest.log"; exit 1; }
+[ -L "$data/covers/Common" ] || fail "the folder was replaced"
+[ "$(cat "$dest.personal/NoCover.jpg")" = own ] || fail "a file behind a new symbolic link is kept"
+echo "ok       nothing behind a link that appears during the removal is removed"

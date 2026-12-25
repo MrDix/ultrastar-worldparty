@@ -50,6 +50,7 @@ type
     Name: UTF8String; // without folder
     MD5: string;
     Shared: boolean; // from the folder of the game, not from that of the user
+    AlsoShared: boolean; // of the user, and the folder of the game has the same file
     FileName: IPath;
   end;
   TAvatarFiles = array of TAvatarFile;
@@ -60,13 +61,19 @@ type
   end;
 
 { the pictures in the folder of the user and in the folder of the game, sorted
-  by name within each folder }
+  by name within each folder. The same file in both folders is listed once }
 function FindAvatarFiles(const Folders: array of IPath): TAvatarFiles;
-{ number of the picture that was saved for a player: the same file, or the same
-  content with another name, or another content with the same name, then rather
-  from the folder that the saved picture was in }
+{ Number of the picture that was saved for a player: the same file, or the same
+  content with another name or in the other folder, or another content with the
+  same name in the same folder. Otherwise 0, the logo. Settings without folder
+  belong to the folder of the user }
 function FindAvatar(const Files: TAvatarFiles; const Name: UTF8String; const MD5: string;
   Shared: boolean = false): integer;
+{ What has to be saved for a player. Only a picture (or the logo, then Picture is
+  empty) that the player has chosen replaces the saved one. Otherwise the saved
+  one stays as it is, even if its file is missing or has changed. The same
+  goes for its folder if the player has chosen the same picture again }
+function AvatarToSave(const Saved, Picture: TAvatarFile; Chosen: boolean): TAvatarFile;
 { a random own picture, another one than the current if there is one, or the
   current number if there are no own pictures }
 function RandomAvatar(Count, Current: integer): integer;
@@ -185,6 +192,7 @@ begin
 
     Avatar.Name := Info.Name.ToUTF8();
     Avatar.Shared := Shared;
+    Avatar.AlsoShared := false;
     Avatar.FileName := Folder.Append(Info.Name);
     if (Info.Size > MAX_AVATAR_BYTES) or not ReadImageInfo(Avatar.FileName, Image) or
       (Int64(Image.Width) * Image.Height > MAX_AVATAR_PIXELS) then
@@ -208,7 +216,11 @@ begin
     // the same file in both folders is offered once
     Known := false;
     for I := 0 to First - 1 do
-      Known := Known or ((Files[I].Name = Avatar.Name) and (Files[I].MD5 = Avatar.MD5));
+      if (Files[I].Name = Avatar.Name) and (Files[I].MD5 = Avatar.MD5) then
+      begin
+        Files[I].AlsoShared := true;
+        Known := true;
+      end;
     if Known then
       Continue;
 
@@ -238,14 +250,22 @@ begin
     for J := 0 to I - 1 do
       Known := Known or ((Folders[J] <> nil) and Folders[J].Equals(Folders[I]));
     if not Known then
-      AddFolder(Folders[I], I > 0, Result);
+      AddFolder(Folders[I], I > 0, Result)
+    else
+      for J := 0 to High(Result) do
+        Result[J].AlsoShared := true;
   end;
+end;
+
+function IsInFolder(const Avatar: TAvatarFile; Shared: boolean): boolean;
+begin
+  Result := (Avatar.Shared = Shared) or (Shared and Avatar.AlsoShared);
 end;
 
 function FindAvatar(const Files: TAvatarFiles; const Name: UTF8String; const MD5: string;
   Shared: boolean): integer;
 var
-  I, Folder: integer;
+  I: integer;
 begin
   if (Name <> '') and (MD5 <> '') then
     for I := 0 to High(Files) do
@@ -256,19 +276,27 @@ begin
     for I := 0 to High(Files) do
       if Files[I].MD5 = MD5 then
         Exit(I + 1);
-  // replaced by another picture
+  // Replaced by another picture. One with this name in the other folder is not
+  // the picture of the player.
   if Name <> '' then
-    for Folder := 0 to 1 do
-    begin
-      for I := 0 to High(Files) do
-        if (Files[I].Shared = Shared) and (Files[I].Name = Name) then
-          Exit(I + 1);
-      for I := 0 to High(Files) do
-        if (Files[I].Shared = Shared) and SameText(Files[I].Name, Name) then
-          Exit(I + 1);
-      Shared := not Shared;
-    end;
+  begin
+    for I := 0 to High(Files) do
+      if IsInFolder(Files[I], Shared) and (Files[I].Name = Name) then
+        Exit(I + 1);
+    for I := 0 to High(Files) do
+      if IsInFolder(Files[I], Shared) and SameText(Files[I].Name, Name) then
+        Exit(I + 1);
+  end;
   Result := 0;
+end;
+
+function AvatarToSave(const Saved, Picture: TAvatarFile; Chosen: boolean): TAvatarFile;
+begin
+  if not Chosen or
+    ((Picture.Name = Saved.Name) and (Picture.MD5 = Saved.MD5) and IsInFolder(Picture, Saved.Shared)) then
+    Result := Saved
+  else
+    Result := Picture;
 end;
 
 function RandomAvatar(Count, Current: integer): integer;

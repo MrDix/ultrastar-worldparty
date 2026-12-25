@@ -14,7 +14,7 @@ ${LangFileString} oninit_installagain "Biztos abban, hogy még egyszer telepíte
 ${LangFileString} oninit_alreadyinstalled "már telepítve van"
 ${LangFileString} oninit_closeWorldParty "nem eltávolítható, ha még fut! Kívánja a program bezárását?"
 ${LangFileString} oninit_updateWorldParty "Kívánja-e a programot frissíteni errõl a helyrõl:"
-${LangFileString} install_gameruns "The game cannot be replaced, it is probably still running. Close it and try again."
+${LangFileString} install_gameruns "The game or its uninstaller cannot be replaced, one of them is probably still running. Close it and try again."
 
 ${LangFileString} update_connect "Új verzió keresése az interneten"
 ${LangFileString} button_next "Tovább >"
