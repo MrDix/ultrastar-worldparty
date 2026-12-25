@@ -336,7 +336,7 @@ uninstall-data:
 	    name=`basename "$$file"`; \
 	    if test -d "$$file"; then \
 	      remove "$$file" "$$name" || exit 1; \
-	      rmdir "./$$name" 2>/dev/null; \
+	      rmdir "./$$name" 2>/dev/null || true; \
 	    else \
 	      $(RM) "./$$name" || exit 1; \
 	    fi; \

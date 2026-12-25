@@ -106,7 +106,8 @@ the first choice:
 - A picture that gets another name, or that is replaced by another one with the
   same name in the same folder, stays selected. A player whose picture is
   missing gets the logo, and the picture again when the file is back. Only the
-  selection of another picture or of the logo in the profile changes that.
+  selection of another picture in the profile changes that (to keep the logo
+  for good, select a picture and then the logo).
 - Files that are damaged, larger than 64 MB or have more than 64 megapixels
   are skipped, see the log file.
 

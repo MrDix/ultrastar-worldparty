@@ -28,20 +28,23 @@ data=$(dirname "$(find "$dest" -type d -name avatars)")
 
 mkdir "$data/covers/Own covers"
 for file in "avatars/My picture.jpg" "covers/My cover.jpg" \
-            "covers/Common/My cover.jpg" "covers/Own covers/My cover.jpg"; do
+            "covers/Common/My cover.jpg" "covers/Language/My cover.jpg" \
+            "covers/Own covers/My cover.jpg"; do
   echo own >"$data/$file"
 done
 make uninstall DESTDIR="$dest" >>"$dest.log" 2>&1 || { cat "$dest.log"; exit 1; }
 for file in "avatars/My picture.jpg" "covers/My cover.jpg" \
-            "covers/Common/My cover.jpg" "covers/Own covers/My cover.jpg"; do
+            "covers/Common/My cover.jpg" "covers/Language/My cover.jpg" \
+            "covers/Own covers/My cover.jpg"; do
   [ "$(cat "$data/$file")" = own ] || fail "$file is kept"
 done
-[ "$(count_files)" = 4 ] || fail "all installed files are removed"
+[ "$(count_files)" = 5 ] || fail "all installed files are removed"
 echo "ok       own pictures and covers are kept, all installed files are removed"
 
 # 2. without own files
 for file in "avatars/My picture.jpg" "covers/My cover.jpg" \
-            "covers/Common/My cover.jpg" "covers/Own covers/My cover.jpg"; do
+            "covers/Common/My cover.jpg" "covers/Language/My cover.jpg" \
+            "covers/Own covers/My cover.jpg"; do
   rm "$data/$file"
 done
 rmdir "$data/covers/Own covers"
