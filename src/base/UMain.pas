@@ -105,7 +105,9 @@ procedure Main;
 var
   WindowTitle: string;
   BadPlayer: integer;
+  NormalEnd: boolean;
 begin
+  NormalEnd := false;
   {$IFNDEF Debug}
   try
   {$ENDIF}
@@ -234,6 +236,7 @@ begin
     // Start Mainloop
     //------------------------------
     MainLoop;
+    NormalEnd := true;
 
   {$IFNDEF Debug}
   finally
@@ -264,10 +267,14 @@ begin
 
     {$IFDEF MSWINDOWS}
     // Everything is saved. A driver of a webcam that does not answer can also
-    // block the rest: libraries cannot be unloaded while it loads one.
-    if ScreenPlayerSelector <> nil then
-      ScreenPlayerSelector.OnHide(); // switches the webcam off
-    UPhotoCamera.EndWithoutCleanup();
+    // block the rest: libraries cannot be unloaded while it loads one. Not after
+    // an exception, the main program still has to show it.
+    if NormalEnd then
+    begin
+      if ScreenPlayerSelector <> nil then
+        ScreenPlayerSelector.OnHide(); // switches the webcam off
+      UPhotoCamera.EndWithoutCleanup();
+    end;
     {$ENDIF}
 
     Log.LogStatus('Finalize Media', 'Finalization');

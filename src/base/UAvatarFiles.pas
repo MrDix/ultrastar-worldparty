@@ -47,6 +47,12 @@ const
   MAX_AVATAR_PIXELS = 64 * 1000 * 1000;
 
 type
+  TFileResult = (
+    frDone,
+    frTaken, // there already is something with this name, another one may work
+    frFailed // another name would not help
+  );
+
   TAvatarFile = record
     Name: UTF8String; // without folder
     MD5: string;
@@ -87,15 +93,16 @@ function CarouselDistance(Entry, Entries: integer; Center: real): real;
   part of an old version of the game }
 function ReadAvatarFile(const FileName: IPath; out Avatar: TAvatarFile): boolean;
 
-{ Whether photos can be saved in the folder. Tries it with an empty file: a
+{ Whether photos can be saved in the folder and files can be removed there, which
+  is also needed to give a photo its name. Tries it with an empty file: a
   read-only folder of Windows can be writable, and access rights are not visible
   in its attributes }
 function CanSavePhoto(const Folder: IPath): boolean;
-{ Creates an empty file, false if there is already one with this name. On Unix
-  only its owner can read it, also after a photo was written into it }
-function CreateNewFile(const FileName: IPath): boolean;
-{ Gives a file another name, false if there is already a file with this name }
-function MoveToNewName(const Source, Target: IPath): boolean;
+{ Creates an empty file. On Unix only its owner can read it, also after a photo
+  was written into it }
+function CreateNewFile(const FileName: IPath): TFileResult;
+{ Gives a file another name. An existing file is never replaced }
+function MoveToNewName(const Source, Target: IPath): TFileResult;
 { Saves a photo in the folder and returns its name, or PATH_NONE. An existing
   file is never changed, and the photo gets its name when it is complete }
 function SavePhoto(const Folder: IPath; Image: PSDL_Surface; Time: TDateTime): IPath;
@@ -644,87 +651,124 @@ begin
   SDL_FreeSurface(Converted);
 end;
 
-function CreateNewFile(const FileName: IPath): boolean;
+const
+  // limit for the numbers behind a name
+  MAX_NAMES = 1000;
+
+{$IFDEF MSWINDOWS}
+{ the reason why a new name could not be used. The error of a folder with this
+  name is "access denied" }
+function NameResult(Error: DWORD; const FileName: IPath): TFileResult;
+begin
+  if (Error = ERROR_FILE_EXISTS) or (Error = ERROR_ALREADY_EXISTS) or FileName.IsDirectory() then
+    Result := frTaken
+  else
+    Result := frFailed;
+end;
+{$ENDIF}
+
+function CreateNewFile(const FileName: IPath): TFileResult;
 var
   Handle: THandle;
 begin
+  Result := frDone;
   {$IFDEF MSWINDOWS}
   Handle := CreateFileW(PWideChar(FileName.ToWide()), GENERIC_WRITE, 0, nil, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, 0);
-  Result := Handle <> INVALID_HANDLE_VALUE;
-  if Result then
+  if Handle = INVALID_HANDLE_VALUE then
+    Result := NameResult(GetLastError(), FileName)
+  else
     CloseHandle(Handle);
   {$ELSE}
   Handle := fpOpen(FileName.ToNative(), O_WRONLY or O_CREAT or O_EXCL, &600);
-  Result := Handle >= 0;
-  if Result then
-    fpClose(Handle);
+  if Handle >= 0 then
+    fpClose(Handle)
+  else if fpGetErrno() = ESysEEXIST then
+    Result := frTaken
+  else
+    Result := frFailed;
   {$ENDIF}
 end;
 
-function MoveToNewName(const Source, Target: IPath): boolean;
+function MoveToNewName(const Source, Target: IPath): TFileResult;
 begin
   {$IFDEF MSWINDOWS}
-  Result := Source.Rename(Target); // never replaces a file
+  Result := frDone;
+  if not MoveFileW(PWideChar(Source.ToWide()), PWideChar(Target.ToWide())) then // never replaces a file
+    Result := NameResult(GetLastError(), Target);
   {$ELSE}
   // Renaming replaces a file. That is why the name is reserved with an empty file
   // of our own, only this one is replaced.
   Result := CreateNewFile(Target);
-  if Result then
+  if (Result = frDone) and (fpRename(PChar(Source.ToNative()), PChar(Target.ToNative())) <> 0) then
   begin
-    Result := fpRename(PChar(Source.ToNative()), PChar(Target.ToNative())) = 0;
-    if not Result then
-      Target.DeleteFile();
+    Result := frFailed;
+    if not Target.DeleteFile() then
+      Log.LogWarn('Cannot remove the empty file "' + Target.ToNative() + '"', 'MoveToNewName');
   end;
   {$ENDIF}
+end;
+
+{ the name of a file, with a number behind it from the second one on }
+function NumberedName(const Stem, Extension: UTF8String; Number: integer): UTF8String;
+begin
+  Result := Stem;
+  if Number > 1 then
+    Result := Result + ' (' + IntToStr(Number) + ')';
+  Result := Result + Extension;
 end;
 
 { reserves a free name in the folder for a file that is not finished }
 function CreateTemporary(const Folder: IPath; const Name: string; out Target, Temporary: IPath): boolean;
 var
   Number: integer;
+  Created: TFileResult;
 begin
   Folder.CreateDirectory(true); // if it was deleted since the game was started
-  Number := 1;
-  repeat
-    if Number = 1 then
-      Target := Folder.Append(Name + '.png')
-    else
-      Target := Folder.Append(Name + ' (' + IntToStr(Number) + ')' + '.png');
+  for Number := 1 to MAX_NAMES do
+  begin
+    Target := Folder.Append(NumberedName(Name, '.png', Number));
+    if Target.Exists() then
+      Continue;
     // the game does not offer files with this extension
     Temporary := Folder.Append(Target.GetName().ToUTF8() + '.tmp');
-    Inc(Number);
-    Result := not Target.Exists() and CreateNewFile(Temporary);
-  until Result or not (Target.Exists() or Temporary.Exists());
+    Created := CreateNewFile(Temporary);
+    if Created <> frTaken then
+      Exit(Created = frDone);
+  end;
+  Result := false;
 end;
 
 function CanSavePhoto(const Folder: IPath): boolean;
 var
   Target, Temporary: IPath;
 begin
-  Result := (Folder <> nil) and Folder.IsSet() and CreateTemporary(Folder, 'Webcam photo test', Target, Temporary);
-  if Result then
-    Temporary.DeleteFile();
+  Result := (Folder <> nil) and Folder.IsSet() and
+    CreateTemporary(Folder, 'Webcam photo test', Target, Temporary) and Temporary.DeleteFile();
 end;
 
 function SavePhoto(const Folder: IPath; Image: PSDL_Surface; Time: TDateTime): IPath;
 var
   Name: string;
   Target, Temporary: IPath;
-  Saved: boolean;
+  Moved: TFileResult;
+  I: integer;
 begin
   Result := PATH_NONE;
   if (Folder = nil) or Folder.IsUnset() or (Image = nil) then
     Exit;
 
   Name := FormatDateTime('"Webcam photo "yyyy"-"mm"-"dd" "hh"-"nn"-"ss', Time);
-  while CreateTemporary(Folder, Name, Target, Temporary) do
+  for I := 1 to MAX_NAMES do
   begin
-    Saved := (IMG_SavePNG(Image, PChar(Temporary.ToUTF8())) = 0) and IsSaved(Temporary, Image);
-    if Saved and MoveToNewName(Temporary, Target) then
+    if not CreateTemporary(Folder, Name, Target, Temporary) then
+      Break;
+    Moved := frFailed;
+    if (IMG_SavePNG(Image, PChar(Temporary.ToUTF8())) = 0) and IsSaved(Temporary, Image) then
+      Moved := MoveToNewName(Temporary, Target);
+    if Moved = frDone then
       Exit(Target);
-    Temporary.DeleteFile();
-    // try the next name if another program took this one in the meantime
-    if not Saved or not Target.Exists() then
+    // try the next name only if another program took this one in the meantime
+    if not Temporary.DeleteFile() or (Moved = frFailed) then
       Break;
   end;
   Log.LogError('Cannot save a photo in "' + Folder.ToNative() + '"', 'SavePhoto');
@@ -737,6 +781,7 @@ var
   Stem, Extension: UTF8String;
   Number: integer;
   Created: boolean;
+  Moved: TFileResult;
 begin
   Folder := FileName.GetPath().Append(DELETED_FOLDER);
   Created := not Folder.IsDirectory() and Folder.CreateDirectory();
@@ -744,15 +789,14 @@ begin
   Stem := FileName.GetName().ToUTF8();
   SetLength(Stem, Length(Stem) - Length(Extension));
 
-  Number := 1;
-  repeat
-    if Number = 1 then
-      Target := Folder.Append(Stem + Extension)
-    else
-      Target := Folder.Append(Stem + ' (' + IntToStr(Number) + ')' + Extension);
-    Inc(Number);
-    Result := not Target.Exists() and MoveToNewName(FileName, Target);
-  until Result or not Target.Exists();
+  for Number := 1 to MAX_NAMES do
+  begin
+    Target := Folder.Append(NumberedName(Stem, Extension, Number));
+    Moved := MoveToNewName(FileName, Target);
+    if Moved <> frTaken then
+      Break;
+  end;
+  Result := Moved = frDone;
 
   if not Result and Created then
     Folder.DeleteEmptyDir();
@@ -761,6 +805,7 @@ end;
 function MoveToDeleted(const Folders: array of IPath; const Avatar: TAvatarFile): boolean;
 var
   Sources, Targets: array of IPath;
+  Moved: array of boolean; // only these ones are moved back
   Copy: IPath;
   I: integer;
 
@@ -802,29 +847,25 @@ begin
 
   Result := true;
   SetLength(Targets, Length(Sources));
+  SetLength(Moved, Length(Sources)); // false
   for I := 0 to High(Sources) do
-    if Result and Sources[I].Exists() then
+  begin
+    if not Sources[I].Exists() then
+      Continue;
+    Moved[I] := IsPicture(Sources[I]) and MoveToSubfolder(Sources[I], Targets[I]);
+    // another program can have replaced it in the last moment
+    Result := Moved[I] and IsPicture(Targets[I]);
+    if not Result then
     begin
-      Result := IsPicture(Sources[I]);
-      if Result then
-      begin
-        Result := MoveToSubfolder(Sources[I], Targets[I]);
-        if not Result then
-          Targets[I] := nil; // nothing was moved
-      end;
-      // another program can have replaced it in the last moment
-      Result := Result and IsPicture(Targets[I]);
-      if Result then
-        Log.LogStatus('"' + Sources[I].ToNative() + '" is now "' + Targets[I].ToNative() + '"', 'MoveToDeleted')
-      else
-        Log.LogError('Cannot move "' + Sources[I].ToNative() + '" to the subfolder "' + DELETED_FOLDER + '"', 'MoveToDeleted');
-    end
-    else
-      Targets[I] := nil;
+      Log.LogError('Cannot move "' + Sources[I].ToNative() + '" to the subfolder "' + DELETED_FOLDER + '"', 'MoveToDeleted');
+      Break;
+    end;
+    Log.LogStatus('"' + Sources[I].ToNative() + '" is now "' + Targets[I].ToNative() + '"', 'MoveToDeleted');
+  end;
 
   if not Result then
     for I := 0 to High(Sources) do
-      if (Targets[I] <> nil) and not MoveToNewName(Targets[I], Sources[I]) then
+      if Moved[I] and (MoveToNewName(Targets[I], Sources[I]) <> frDone) then
         Log.LogError('Cannot move "' + Targets[I].ToNative() + '" back', 'MoveToDeleted');
 end;
 

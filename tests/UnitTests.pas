@@ -862,24 +862,107 @@ begin
   Check((fpStat(First.ToNative(), Info) = 0) and (Info.st_mode and &777 = &600), 'photos: only the owner can read them');
   Check(ReadAvatarFile(First, Avatar) and MoveToDeleted([Folder], Avatar) and
         (fpStat(Folder.Append('deleted').Append(NAME).ToNative(), Info) = 0) and (Info.st_mode and &777 = &600) and
-        MoveToNewName(Folder.Append('deleted').Append(NAME), First), 'photos: also after they were deleted');
+        (MoveToNewName(Folder.Append('deleted').Append(NAME), First) = frDone), 'photos: also after they were deleted');
   {$ENDIF}
-  Check(not CreateNewFile(First) and (ReadFile('Ph'#$C3#$B6'tos/new/' + NAME) = Content),
+  Check((CreateNewFile(First) = frTaken) and (ReadFile('Ph'#$C3#$B6'tos/new/' + NAME) = Content),
         'photos: an existing file cannot be created again');
   WriteFile('Photos/a.tmp', 'new');
   WriteFile('Photos/b.txt', 'old');
-  Check(not MoveToNewName(Path(TestDir + 'Photos/a.tmp'), Path(TestDir + 'Photos/b.txt')) and
+  Check((MoveToNewName(Path(TestDir + 'Photos/a.tmp'), Path(TestDir + 'Photos/b.txt')) = frTaken) and
         (ReadFile('Photos/a.tmp') = 'new') and (ReadFile('Photos/b.txt') = 'old'),
         'photos: a file that appears at the last moment is not replaced');
-  Check(MoveToNewName(Path(TestDir + 'Photos/a.tmp'), Path(TestDir + 'Photos/c.txt')) and
+  Check((MoveToNewName(Path(TestDir + 'Photos/a.tmp'), Path(TestDir + 'Photos/c.txt')) = frDone) and
         (ReadFile('Photos/c.txt') = 'new') and not Path(TestDir + 'Photos/a.tmp').Exists(),
         'photos: a new name is given');
+  Check((MoveToNewName(Path(TestDir + 'Photos/a.tmp'), Path(TestDir + 'Photos/d.txt')) = frFailed) and
+        not Path(TestDir + 'Photos/d.txt').Exists(), 'photos: a missing file is a failure, nothing is left');
+  ForceDirectories(TestDir + 'Photos/folder');
+  Check((CreateNewFile(Path(TestDir + 'Photos/folder')) = frTaken) and
+        (MoveToNewName(Path(TestDir + 'Photos/c.txt'), Path(TestDir + 'Photos/folder')) = frTaken) and
+        (CreateNewFile(Path(TestDir + 'file/a.txt')) = frFailed), 'photos: the name of a folder is taken, too');
   {$IFDEF MSWINDOWS}
   FileSetAttr(TestDir + 'Photos', faReadOnly);
   Check(CanSavePhoto(Path(TestDir + 'Photos')), 'photos: the attribute of a folder does not matter');
   FileSetAttr(TestDir + 'Photos', 0);
   {$ENDIF}
   SDL_FreeSurface(Image);
+end;
+
+{ In this folder files can be created, but neither deleted nor renamed. False if
+  this is not possible here }
+function KeepFiles(const Folder: string; Keep: boolean): boolean;
+begin
+  try
+    {$IFDEF MSWINDOWS}
+    if Keep then
+      Result := ExecuteProcess('icacls.exe', [Folder, '/q', '/deny', '*S-1-1-0:(OI)(CI)(DE,DC)']) = 0
+    else
+      Result := ExecuteProcess('icacls.exe', [Folder, '/q', '/remove:d', '*S-1-1-0']) = 0;
+    {$ELSE}
+    // Linux, needs an administrator with the right to do this
+    if Keep then
+      Result := (fpGetUID() = 0) and (ExecuteProcess('/usr/bin/chattr', ['+a', Folder]) = 0)
+    else
+      Result := ExecuteProcess('/usr/bin/chattr', ['-a', Folder]) = 0;
+    {$ENDIF}
+  except
+    Result := false; // there is no such program
+  end;
+end;
+
+{ all files of a folder }
+function CountFiles(const Folder: string): integer;
+var
+  Search: TSearchRec;
+begin
+  Result := 0;
+  if FindFirst(Folder + '/*', faAnyFile, Search) = 0 then
+    repeat
+      if Search.Attr and faDirectory = 0 then
+        Inc(Result);
+    until FindNext(Search) <> 0;
+  FindClose(Search);
+end;
+
+procedure TestFoldersThatKeepFiles;
+var
+  Image: PSDL_Surface;
+  Folder: IPath;
+  Avatar: TAvatarFile;
+  Kept: boolean;
+begin
+  WritePicture('Keep/photos/a.jpg', 30, 30, [0]);
+  WritePicture('Keep/trash/b.jpg', 30, 30, [0]);
+  WriteFile('Keep/trash/deleted/old.jpg', 'x');
+  Folder := Path(TestDir + 'Keep/photos');
+  Kept := KeepFiles(TestDir + 'Keep/photos', true);
+  if Kept then
+  begin
+    Check(not CanSavePhoto(Folder) and (CountFiles(TestDir + 'Keep/photos') = 2), 'keep: no photos, this is noticed before');
+    Image := SDL_CreateRGBSurface(0, 40, 40, 32, $000000FF, $0000FF00, $00FF0000, $FF000000);
+    // on Unix also the reserved name is left
+    Check(SavePhoto(Folder, Image, Now()).IsUnset() and (CountFiles(TestDir + 'Keep/photos') <= 4),
+          'keep: a photo is not tried again and again');
+    SDL_FreeSurface(Image);
+    Check(ReadAvatarFile(Folder.Append('a.jpg'), Avatar) and not MoveToDeleted([Folder], Avatar) and
+          Folder.Append('a.jpg').IsFile() and (CountFiles(TestDir + 'Keep/photos/deleted') = 0),
+          'keep: a picture that must stay is not moved');
+    KeepFiles(TestDir + 'Keep/photos', false);
+  end
+  else
+    WriteLn('skipped  keep: folders that keep their files');
+
+  {$IFDEF UNIX}
+  // the picture could go, but its new name cannot be replaced
+  Folder := Path(TestDir + 'Keep/trash');
+  if Kept and KeepFiles(TestDir + 'Keep/trash/deleted', true) then
+  begin
+    Check(ReadAvatarFile(Folder.Append('b.jpg'), Avatar) and not MoveToDeleted([Folder], Avatar) and
+          Folder.Append('b.jpg').IsFile() and (CountFiles(TestDir + 'Keep/trash/deleted') <= 2),
+          'keep: moving is not tried again and again');
+    KeepFiles(TestDir + 'Keep/trash/deleted', false);
+  end;
+  {$ENDIF}
 end;
 
 procedure TestDeletedPictures;
@@ -946,6 +1029,16 @@ begin
   WritePicture('Trash/user/changed.jpg', 30, 30, [0]);
   Check(not MoveToDeleted([User, Shared], Avatar) and Has('Trash/user/changed.jpg') and
         not Has('Trash/user/deleted/changed.jpg'), 'deleted: another picture with this name stays');
+
+  // the picture is gone and the copy cannot be moved. Only what was moved goes
+  // back, so nothing appears at the old place
+  WriteFile('Trash/user/gone.jpg', Content);
+  WriteFile('Trash/user/deleted/gone.jpg', 'x');
+  WriteFile('Trash/readonly/gone.jpg', Content);
+  Check(ReadAvatarFile(User.Append('gone.jpg'), Avatar) and User.Append('gone.jpg').DeleteFile(), 'deleted: a picture goes');
+  Check(not MoveToDeleted([User, Shared], Avatar) and not Has('Trash/user/gone.jpg') and
+        (ReadFile('Trash/user/deleted/gone.jpg') = 'x') and Has('Trash/readonly/gone.jpg'), 'deleted: only moved files go back');
+  Check(Shared.Append('gone.jpg').DeleteFile(), 'deleted: the copy goes, too');
 
   {$IFDEF UNIX}
   // After the move this link leads to nowhere, like a file that was replaced
@@ -1893,6 +1986,7 @@ begin
     TestAvatarFiles;
     TestPhotoFiles;
     TestDeletedPictures;
+    TestFoldersThatKeepFiles;
     TestFrames;
     TestPhotoCamera;
     TestSavePlayers;
