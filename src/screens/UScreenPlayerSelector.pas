@@ -483,7 +483,8 @@ begin
 end;
 
 { The photo becomes the picture of the current player. The file is written when
-  everything else is ready, so there never is a file that has to be removed }
+  everything else is ready, so a complete photo never has to be removed. After a
+  write error an empty file can be left, the game does not offer it }
 function TScreenPlayerSelector.KeepPhoto(Image: PSDL_Surface): boolean;
 var
   Data: TBytes;
