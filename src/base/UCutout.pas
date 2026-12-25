@@ -384,7 +384,8 @@ var
 
 begin
   Size := Image^.w;
-  // first, because this raises an exception if there is not enough memory
+  // before the surface, because this raises an exception if there is not enough
+  // memory. Nothing is allocated after it
   SetLength(Alpha, Size * Size);
   SetLength(Sums, (Size + 1) * (Size + 1));
   Result := SDL_CreateRGBSurface(0, Size, Size, 32, $000000FF, $0000FF00, $00FF0000, $FF000000);

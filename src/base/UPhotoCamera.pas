@@ -90,6 +90,7 @@ type
     private
       Thread: TCameraThread;
       StartTime: cardinal;
+      LeftOn: boolean;
     public
       // all in milliseconds
       WaitTimeout: cardinal;   // until csWaiting
@@ -107,9 +108,11 @@ type
         switches the camera off then as soon as the driver returns }
       function Stop(): boolean;
       function GetState(): TCameraState;
-      { no picture yet, no matter how long it takes: the driver has no problem that
-        the player has to know }
-      function IsOpening(): boolean;
+      { Whether the last Stop has given up a camera that was already open, with or
+        without a first picture. It may still be on then. False if the driver was
+        still opening it, no matter how long: that is no problem the player has to
+        know }
+      property MayBeOn: boolean read LeftOn;
       { the newest picture if there is a new one, or nil. The caller frees it }
       function GetPicture(): PSDL_Surface;
   end;
@@ -183,6 +186,7 @@ type
       busy       the camera opens but there are no pictures
       slow       the driver returns after 12 seconds
       stuck      the driver does not return for a minute
+      blocked    the camera opens, but the first picture takes a minute
       unplugged  no more pictures after four seconds
       frozen     the last picture is repeated after four seconds
     or the name of a JPG or PNG file that is used as picture }
@@ -273,21 +277,25 @@ begin
     {$IFDEF ENDIAN_LITTLE}$FF0000, $00FF00, $0000FF{$ELSE}$0000FF, $00FF00, $FF0000{$ENDIF}, 0);
   if Source = nil then
     Exit;
-  Result := UAvatarFiles.SquareImage(Source, PHOTO_SIZE);
-  SDL_FreeSurface(Source);
+  try
+    if Frame^.origin = 1 then // first, because this raises an exception if there is no memory
+      SetLength(Line, PHOTO_SIZE * 4);
+    Result := UAvatarFiles.SquareImage(Source, PHOTO_SIZE);
+  finally
+    SDL_FreeSurface(Source);
+  end;
   if Result = nil then
     Exit;
 
   if Frame^.origin = 1 then // the first line is at the bottom
   begin
-    SetLength(Line, Result^.pitch);
     for I := 0 to Result^.h div 2 - 1 do
     begin
       Upper := PByte(Result^.pixels) + I * Result^.pitch;
       Lower := PByte(Result^.pixels) + (Result^.h - 1 - I) * Result^.pitch;
-      Move(Upper^, Line[0], Result^.pitch);
-      Move(Lower^, Upper^, Result^.pitch);
-      Move(Line[0], Lower^, Result^.pitch);
+      Move(Upper^, Line[0], Result^.w * 4);
+      Move(Lower^, Upper^, Result^.w * 4);
+      Move(Line[0], Lower^, Result^.w * 4);
     end;
   end;
 
@@ -388,6 +396,8 @@ begin
   Result := nil;
   if (Self.Mode = 'busy') or ((Self.Mode = 'unplugged') and (Elapsed(Self.StartTime) > 4000)) then
     Exit;
+  if (Self.Mode = 'blocked') and (Elapsed(Self.StartTime) < 60000) then
+    SDL_Delay(60000);
   if (Self.Mode = 'frozen') and (Elapsed(Self.StartTime) > 4000) then
     SDL_Delay(1000)
   else
@@ -567,6 +577,7 @@ procedure TPhotoCamera.Start(Source: TCameraSource);
 begin
   Self.Stop();
   CameraUsed := true;
+  Self.LeftOn := false;
   Self.StartTime := SDL_GetTicks();
   Self.Thread := TCameraThread.Create(Source, Self.OpenTimeout);
 end;
@@ -593,6 +604,7 @@ begin
     begin
       // the thread frees itself at its end and must not be used any more
       Self.Thread.FreeOnTerminate := true;
+      Self.LeftOn := Self.Thread.Opened;
       LeaveCriticalSection(CameraLock);
       Self.Thread := nil;
       Exit;
@@ -625,11 +637,6 @@ begin
   else
     Result := csOpening;
   LeaveCriticalSection(CameraLock);
-end;
-
-function TPhotoCamera.IsOpening(): boolean;
-begin
-  Result := Self.GetState() in [csOpening, csWaiting];
 end;
 
 function TPhotoCamera.GetPicture(): PSDL_Surface;

@@ -282,7 +282,16 @@ begin
   if Image = nil then
     Exit;
   Result := Self.Count() + 1;
-  Self.SetCount(Result);
+  try
+    Self.SetCount(Result);
+  except
+    on E: Exception do // not enough memory
+    begin
+      SDL_FreeSurface(Image);
+      Self.SetCount(Result - 1);
+      Exit(0);
+    end;
+  end;
   Self.Files[Result - 1] := Avatar;
   Self.Images[Result - 1] := Image;
   Self.Transparent[Result - 1] := UAvatarFiles.IsTransparent(Image);

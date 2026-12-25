@@ -772,7 +772,8 @@ begin
   {$ENDIF}
 end;
 
-{ the picture as PNG file in the memory, empty if this is not possible }
+{ The picture as PNG file in the memory, empty if this is not possible. Raises an
+  exception if there is not enough memory }
 function EncodePNG(Image: PSDL_Surface): TBytes;
 var
   Target: PSDL_RWops;
@@ -786,28 +787,36 @@ begin
   Target := SDL_RWFromMem(@Result[0], Length(Result));
   if Target = nil then
     Exit(nil);
-  Good := IMG_SavePNG_RW(Image, Target, 0) = 0;
-  Size := SDL_RWtell(Target);
-  SDL_RWclose(Target);
+  try
+    Good := IMG_SavePNG_RW(Image, Target, 0) = 0;
+    Size := SDL_RWtell(Target);
+  finally
+    SDL_RWclose(Target);
+  end;
   if not Good or (Size <= SizeOf(TPNGSignature)) or (Size >= Length(Result)) then
     Exit(nil);
   SetLength(Result, Size);
 
   // not every version of the library reports all errors
   Good := false;
-  Loaded := IMG_Load_RW(SDL_RWFromMem(@Result[0], Size), 1);
-  if Loaded <> nil then
-  begin
-    Converted := SDL_ConvertSurfaceFormat(Loaded, SDL_PIXELFORMAT_ABGR8888, 0);
-    SDL_FreeSurface(Loaded);
+  Loaded := nil;
+  Converted := nil;
+  try
+    Loaded := IMG_Load_RW(SDL_RWFromMem(@Result[0], Size), 1);
+    if Loaded <> nil then
+      Converted := SDL_ConvertSurfaceFormat(Loaded, SDL_PIXELFORMAT_ABGR8888, 0);
     if Converted <> nil then
     begin
       Good := (Converted^.w = Image^.w) and (Converted^.h = Image^.h);
       if Good then
         for Y := 0 to Image^.h - 1 do
           Good := Good and CompareMem(PixelAt(Converted, 0, Y), PixelAt(Image, 0, Y), Image^.w * 4);
-      SDL_FreeSurface(Converted);
     end;
+  finally
+    if Converted <> nil then
+      SDL_FreeSurface(Converted);
+    if Loaded <> nil then
+      SDL_FreeSurface(Loaded);
   end;
   if not Good then
     Result := nil;
@@ -844,28 +853,37 @@ begin
   if (Folder = nil) or Folder.IsUnset() or (Image = nil) then
     Exit;
 
-  Data := EncodePNG(Image);
-  Name := FormatDateTime('"Webcam photo "yyyy"-"mm"-"dd" "hh"-"nn"-"ss', Time);
-  Folder.CreateDirectory(true); // if it was deleted since the game was started
-  if Data <> nil then
-    for Number := 1 to MAX_NAMES do
-    begin
-      Target := Folder.Append(NumberedName(Name, '.png', Number));
-      case CreateNewFile(Target, Handle) of
-        frTaken:
-          Continue;
-        frFailed:
-          Break;
+  try
+    Data := EncodePNG(Image);
+    Name := FormatDateTime('"Webcam photo "yyyy"-"mm"-"dd" "hh"-"nn"-"ss', Time);
+    Folder.CreateDirectory(true); // if it was deleted since the game was started
+    if Data <> nil then
+      for Number := 1 to MAX_NAMES do
+      begin
+        Target := Folder.Append(NumberedName(Name, '.png', Number));
+        case CreateNewFile(Target, Handle) of
+          frTaken:
+            Continue;
+          frFailed:
+            Break;
+        end;
+        Saved := false;
+        try
+          Saved := WritePNG(Handle, Data);
+          if not Saved then // for example no space, do not use more of it
+            FileTruncate(Handle, 0);
+        finally
+          FileClose(Handle);
+        end;
+        if Saved then
+          Exit(Target);
+        Log.LogError('"' + Target.ToNative() + '" cannot be written, an empty file is left', 'SavePhoto');
+        Break;
       end;
-      Saved := WritePNG(Handle, Data);
-      if not Saved then // for example no space, do not use more of it
-        FileTruncate(Handle, 0);
-      FileClose(Handle);
-      if Saved then
-        Exit(Target);
-      Log.LogError('"' + Target.ToNative() + '" cannot be written, an empty file is left', 'SavePhoto');
-      Break;
-    end;
+  except
+    on E: Exception do // for example not enough memory
+      Log.LogError(E.Message, 'SavePhoto');
+  end;
   Log.LogError('Cannot save a photo in "' + Folder.ToNative() + '"', 'SavePhoto');
 end;
 

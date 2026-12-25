@@ -225,6 +225,8 @@ begin
   newHeight := Round(Power(2, Ceil(Log2(oldHeight))));
   if (newHeight <> oldHeight) or (newWidth <> oldWidth) then
     FitImage(TexSurface, newWidth, newHeight);
+  if TexSurface = nil then // not enough memory
+    Exit;
   {end;}
 
   // at this point we have the image in memory...

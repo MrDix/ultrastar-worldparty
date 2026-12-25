@@ -153,14 +153,10 @@ end;
 
 { the player closes the dialog }
 procedure TScreenPhoto.Leave();
-var
-  Opening: boolean;
 begin
-  // The webcam is also busy if the player cancels while it is switched on. This
-  // is only worth a message if the driver has a problem.
-  Opening := Self.Camera.IsOpening();
   Self.Close();
-  if not Opening and UPhotoCamera.CameraBusy() and not UGraphic.ScreenPopupError.Visible then
+  // no message if the player cancels while the driver still opens the webcam
+  if Self.Camera.MayBeOn and UPhotoCamera.CameraBusy() and not UGraphic.ScreenPopupError.Visible then
     UGraphic.ScreenPopupError.ShowPopup(ULanguage.Language.Translate('SING_OPTIONS_WEBCAM_BUSY'));
 end;
 
@@ -190,18 +186,15 @@ begin
 end;
 
 procedure TScreenPhoto.SwitchOff();
-var
-  Opening: boolean;
 begin
   if Self.Camera.GetState() = csOff then
     Exit;
-  Opening := Self.Camera.IsOpening();
   if Self.Camera.Stop() then
     Log.LogStatus('Webcam off', 'TScreenPhoto')
-  else if Opening then
-    Log.LogStatus('Webcam off as soon as it is open', 'TScreenPhoto')
+  else if Self.Camera.MayBeOn then
+    Log.LogError('The driver of the webcam does not answer', 'TScreenPhoto')
   else
-    Log.LogError('The driver of the webcam does not answer', 'TScreenPhoto');
+    Log.LogStatus('Webcam off as soon as it is open', 'TScreenPhoto');
 end;
 
 procedure TScreenPhoto.SetStep(NewStep: TStep; const Message: UTF8String);
