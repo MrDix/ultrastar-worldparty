@@ -108,6 +108,9 @@ the first choice:
   missing gets the logo, and the picture again when the file is back. Only the
   selection of another picture in the profile changes that (to keep the logo
   for good, select a picture and then the logo).
+- Do not use one `config.ini` for this and an older version by turns. The older
+  one does not know the names and folders of the pictures and does not update
+  them.
 - Files that are damaged, larger than 64 MB or have more than 64 megapixels
   are skipped, see the log file.
 

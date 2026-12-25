@@ -542,10 +542,10 @@ var
   Files: TAvatarFiles;
   Image, Framed: PSDL_Surface;
   Picture, Replaced: string;
-  I, Entries, Target, Count: integer;
+  I, Entries, Target, Count, Number: integer;
   Good: boolean;
   Seen: array[1..3] of boolean;
-  Saved, Kept: TAvatarFile;
+  Saved, Kept, Chosen: TAvatarFile;
 
   { what a profile save without choosing a picture would write }
   function IsKept(): boolean;
@@ -634,6 +634,7 @@ begin
   WritePicture('Game/both.jpg', 100, 100, [GREEN, RED]);
   Files := Find();
   Saved := Files[2];
+  Chosen := Saved;
   Check((Saved.Name = 'both.jpg') and Saved.Shared and not Saved.AlsoShared and IsShown(3),
         'avatars: a picture of the game is chosen');
   Picture := ReadFile('Game/both.jpg');
@@ -653,6 +654,28 @@ begin
   WriteFile('User/both.jpg', ReadFile('Game/both.jpg'));
   Files := Find();
   Check((Length(Files) = 5) and IsShown(3) and IsKept(), 'avatars: both change to the same picture');
+  // an older version has saved only the MD5
+  Kept := Default(TAvatarFile);
+  Kept.MD5 := Saved.MD5;
+  Saved := Kept;
+  Check(IsShown(0) and IsKept() and (Kept.MD5 <> ''), 'avatars: a missing choice of an older version is kept');
+  WriteFile('Game/old.jpg', Picture);
+  Files := Find();
+  Number := FindAvatar(Files, '', Saved.MD5);
+  Check(Number > 0, 'avatars: the choice of an older version is found');
+  Kept := AvatarToSave(Saved, Files[Number - 1], false);
+  Check((Kept.Name = 'old.jpg') and Kept.Shared and (Kept.MD5 = Saved.MD5),
+        'avatars: it gets the name and the folder with the next save');
+  WritePicture('Game/old.jpg', 100, 100, [BLUE]);
+  Files := Find();
+  Number := FindAvatar(Files, Kept.Name, Kept.MD5, Kept.Shared);
+  Check((Number > 0) and (Files[Number - 1].Name = 'old.jpg'), 'avatars: so the picture can be replaced');
+  Saved := Default(TAvatarFile);
+  Kept := AvatarToSave(Saved, Saved, false);
+  Check((Kept.Name = '') and (Kept.MD5 = ''), 'avatars: the logo stays the logo');
+  DeleteFile(TestDir + 'Game/old.jpg');
+  Files := Find();
+  Saved := Chosen;
   DeleteFile(TestDir + 'Game/both.jpg');
   WritePicture('User/both.jpg', 100, 100, [RED]);
   Files := Find();

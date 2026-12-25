@@ -47,6 +47,10 @@ type
       AvatarPlayerNoTextures: TAvatarPlayerTextures;
       FramedTextures: TAvatarPlayerTextures; // own pictures in AvatarPlayerTextures
       PartyColors: boolean;
+      { Makes the textures of GetPlayers new, the old ones are not valid any
+        more. Only for LoadConfig, which also makes the screens new that have
+        copies of them }
+      procedure SetPlayers(Party: boolean);
     public
       constructor Create();
       function Count(): integer; // own pictures
@@ -57,11 +61,11 @@ type
       function GetSavedFile(Player: integer): TAvatarFile;
       { number of the saved picture of the player (from 0), 0 for the logo }
       function GetSaved(Player: integer): integer;
+      { valid until the next LoadConfig, only for screens that it creates }
       function GetPlayers(): TAvatarPlayerTextures;
       function GetPlayersNo(): TAvatarPlayerTextures;
-      { pictures in the sing and score screens in the colors of the players, or
-        only logos if the singers are teams or players of a party }
-      procedure SetPlayers(Party: boolean = false);
+      { new sing and score screens with the pictures and colors of the players,
+        or only with logos if the singers are teams or players of a party }
       procedure LoadConfig(Party: boolean = false);
       { back to the players, their colors and pictures after a party }
       procedure EndParty();
@@ -187,7 +191,7 @@ begin
   Result := Self.AvatarPlayerNoTextures;
 end;
 
-procedure TAvatarList.SetPlayers(Party: boolean = false);
+procedure TAvatarList.SetPlayers(Party: boolean);
 var
   Col: TRGB;
   I, Number: integer;

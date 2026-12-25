@@ -48,19 +48,23 @@ def run(command, expected=0):
     check("exit code %d" % expected, code == expected, code)
 
 
-def stop(process, program):
+def retry(action, *arguments):
     """Windows needs a moment until the file of a stopped program is free"""
-    process.kill()
-    process.wait(TIMEOUT)
     for _ in range(60):
         try:
-            os.rename(program, program + ".free")
-            os.rename(program + ".free", program)
-            with open(program, "r+b"):
-                return
+            return action(*arguments)
         except PermissionError:
             time.sleep(0.5)
-    raise Failed("%s is still locked" % program)
+    raise Failed("%s is still locked" % arguments[0])
+
+
+def stop(process, program):
+    process.kill()
+    process.wait(TIMEOUT)
+    # every step on its own: after the first one the file has another name
+    retry(os.rename, program, program + ".free")
+    retry(os.rename, program + ".free", program)
+    retry(open, program, "r+b").close()
 
 
 def start_menu():
