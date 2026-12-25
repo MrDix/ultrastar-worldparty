@@ -691,7 +691,7 @@ end;
 
 destructor TScreenSingController.Destroy;
 begin
-  // OnHide has already taken the clocks away from the playback and the lyrics
+  // Finish has already taken the clocks away from the playback and the lyrics
   fLyricsSync.Free;
   fMusicSync.Free;
   Lyrics.Free;

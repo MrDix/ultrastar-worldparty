@@ -26,6 +26,13 @@
 
 !addPluginDir "${path_plugins}\"
 
+; Has to come before the includes: old_avatars.nsh has functions that use a
+; plugin, and the compressor cannot be changed once data is packed.
+SetCompress force
+SetCompressor /FINAL /SOLID lzma
+SetCompressorDictSize 64
+SetDatablockOptimize On
+
 !include "${path_settings}\variables.nsh"
 !include "${path_settings}\functions.nsh"
 !include "${path_settings}\old_avatars.nsh"
@@ -34,10 +41,6 @@
 ; Export Settings
 ; ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~
 
-SetCompress force
-SetCompressor /FINAL /SOLID lzma
-SetCompressorDictSize 64
-SetDatablockOptimize On
 
 
 CRCCheck on
