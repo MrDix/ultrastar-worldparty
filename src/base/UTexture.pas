@@ -238,6 +238,7 @@ begin
   // and could now create our openGL texture from it
 
   // prepare OpenGL texture
+  ActTex := 0; // stays if there is an error
   glGenTextures(1, @ActTex);
   glBindTexture(GL_TEXTURE_2D, ActTex);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);

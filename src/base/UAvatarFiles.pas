@@ -37,6 +37,7 @@ interface
 
 uses
   sdl2,
+  SysUtils,
   UPath;
 
 const
@@ -99,12 +100,11 @@ function CanSavePhoto(const Folder: IPath): boolean;
   that is taken, so a file of another program is never replaced. Fails on Unix if
   the file system does not support this }
 function MoveToNewName(const Source, Target: IPath): TFileResult;
-{ Saves a photo in the folder and returns its name, or PATH_NONE. An existing
-  file is never changed. On Unix only the owner can read the photo }
-function SavePhoto(const Folder: IPath; Image: PSDL_Surface; Time: TDateTime): IPath;
-{ Moves one file into the subfolder DELETED_FOLDER of its folder, which is created
-  if necessary }
-function MoveToSubfolder(const FileName: IPath; out Target: IPath): boolean;
+{ a photo as PNG file in the memory, or nil }
+function EncodePhoto(Image: PSDL_Surface): TBytes;
+{ Saves this file in the folder and describes it. False if that is not possible.
+  An existing file is never changed. On Unix only the owner can read the photo }
+function SavePhoto(const Folder: IPath; const Data: TBytes; Time: TDateTime; out Avatar: TAvatarFile): boolean;
 { Moves a picture, and its copy with the same name in another one of the
   folders, into the subfolder DELETED_FOLDER of its folder. The game never reads,
   overwrites or empties this subfolder. A file that is already gone is no error.
@@ -147,7 +147,6 @@ uses
   {$ENDIF}
   Classes,
   Math,
-  SysUtils,
   md5,
   SDL2_image,
   UFilesystem,
@@ -837,49 +836,62 @@ begin
     (FileWrite(Handle, Data[0], SizeOf(EMPTY)) = SizeOf(EMPTY));
 end;
 
+function EncodePhoto(Image: PSDL_Surface): TBytes;
+begin
+  Result := nil;
+  if Image = nil then
+    Exit;
+  try
+    Result := EncodePNG(Image);
+  except
+    on E: Exception do // for example not enough memory
+      Log.LogError(E.Message, 'EncodePhoto');
+  end;
+  if Result = nil then
+    Log.LogError('Cannot encode a photo', 'EncodePhoto');
+end;
+
 { The new file gets its final name at once and is only written with its handle. So
   nothing has to be renamed or deleted, where another program could have put a file
-  of its own in the meantime. }
-function SavePhoto(const Folder: IPath; Image: PSDL_Surface; Time: TDateTime): IPath;
+  of its own in the meantime. Nothing can fail any more after it was written. }
+function SavePhoto(const Folder: IPath; const Data: TBytes; Time: TDateTime; out Avatar: TAvatarFile): boolean;
 var
   Name: string;
-  Data: TBytes;
-  Target: IPath;
   Handle: THandle;
   Number: integer;
-  Saved: boolean;
 begin
-  Result := PATH_NONE;
-  if (Folder = nil) or Folder.IsUnset() or (Image = nil) then
+  Result := false;
+  if (Folder = nil) or Folder.IsUnset() or (Data = nil) then
     Exit;
 
   try
-    Data := EncodePNG(Image);
+    Avatar.MD5 := MD5Print(MD5Buffer(Data[0], Length(Data)));
+    Avatar.Shared := false;
+    Avatar.AlsoShared := false;
     Name := FormatDateTime('"Webcam photo "yyyy"-"mm"-"dd" "hh"-"nn"-"ss', Time);
     Folder.CreateDirectory(true); // if it was deleted since the game was started
-    if Data <> nil then
-      for Number := 1 to MAX_NAMES do
-      begin
-        Target := Folder.Append(NumberedName(Name, '.png', Number));
-        case CreateNewFile(Target, Handle) of
-          frTaken:
-            Continue;
-          frFailed:
-            Break;
-        end;
-        Saved := false;
-        try
-          Saved := WritePNG(Handle, Data);
-          if not Saved then // for example no space, do not use more of it
-            FileTruncate(Handle, 0);
-        finally
-          FileClose(Handle);
-        end;
-        if Saved then
-          Exit(Target);
-        Log.LogError('"' + Target.ToNative() + '" cannot be written, an empty file is left', 'SavePhoto');
-        Break;
+    for Number := 1 to MAX_NAMES do
+    begin
+      Avatar.Name := NumberedName(Name, '.png', Number);
+      Avatar.FileName := Folder.Append(Avatar.Name);
+      case CreateNewFile(Avatar.FileName, Handle) of
+        frTaken:
+          Continue;
+        frFailed:
+          Break;
       end;
+      try
+        Result := WritePNG(Handle, Data);
+        if not Result then // for example no space, do not use more of it
+          FileTruncate(Handle, 0);
+      finally
+        FileClose(Handle);
+      end;
+      if Result then
+        Exit;
+      Log.LogError('"' + Avatar.FileName.ToNative() + '" cannot be written, an empty file is left', 'SavePhoto');
+      Break;
+    end;
   except
     on E: Exception do // for example not enough memory
       Log.LogError(E.Message, 'SavePhoto');
@@ -887,6 +899,8 @@ begin
   Log.LogError('Cannot save a photo in "' + Folder.ToNative() + '"', 'SavePhoto');
 end;
 
+{ moves one file into the subfolder for deleted ones, which is created if
+  necessary }
 function MoveToSubfolder(const FileName: IPath; out Target: IPath): boolean;
 var
   Folder: IPath;

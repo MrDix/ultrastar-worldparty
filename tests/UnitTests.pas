@@ -427,10 +427,11 @@ begin
   Result := 0;
 end;
 
+var
+  Code: cint; // not on the stack, a thread that is too slow could still write to it
+
 { no floating point exceptions, the C libraries do not expect them }
 procedure TestFloatingPoint;
-var
-  Code: cint;
 begin
   Check(FloatingPointThread(nil) = 3, 'floating point: main thread');
   Code := 0;
@@ -874,6 +875,17 @@ begin
 end;
 {$ENDIF}
 
+{ like in the game: a name, or PATH_NONE }
+function SavePhoto(const Folder: IPath; Image: PSDL_Surface; Time: TDateTime): IPath;
+var
+  Avatar: TAvatarFile;
+begin
+  if UAvatarFiles.SavePhoto(Folder, EncodePhoto(Image), Time, Avatar) then
+    Result := Avatar.FileName
+  else
+    Result := PATH_NONE;
+end;
+
 var
   OldMemory: TMemoryManager;
   FailAt: integer = 0; // number of the allocation in this thread that fails
@@ -1010,8 +1022,8 @@ var
   Files: TAvatarFiles;
   Time: TDateTime;
   Content: string;
+  Avatar, Described: TAvatarFile;
   {$IFDEF UNIX}
-  Avatar: TAvatarFile;
   Info: stat;
   {$ENDIF}
 begin
@@ -1033,6 +1045,11 @@ begin
   Check(ReadFile('Ph'#$C3#$B6'tos/new/' + NAME) = Content, 'photos: the first one is not changed');
   Files := FindAvatarFiles([Folder]);
   Check(Length(Files) = 2, 'photos: both are offered');
+  Check(UAvatarFiles.SavePhoto(Path(TestDir + 'Described'), EncodePhoto(Image), Time, Described) and
+        ReadAvatarFile(Path(TestDir + 'Described/' + NAME), Avatar) and Described.FileName.Equals(Avatar.FileName) and
+        (Described.Name = Avatar.Name) and (Described.MD5 = Avatar.MD5) and not Described.Shared,
+        'photos: described like the file at the next start');
+  Check((EncodePhoto(nil) = nil) and not UAvatarFiles.SavePhoto(Folder, nil, Time, Avatar), 'photos: nothing to save');
 
   Loaded := LoadAvatarImage(First, 40);
   Check((Loaded <> nil) and HasColor(Loaded, 5, 5, RED) and HasColor(Loaded, 35, 5, BLUE) and
@@ -1408,7 +1425,7 @@ begin
 end;
 
 type
-  TFakeMode = (fmGood, fmMissing, fmNoPictures, fmStuck, fmBlocked, fmLost, fmRepeated, fmException);
+  TFakeMode = (fmGood, fmMissing, fmNoPictures, fmStuck, fmBlocked, fmHangs, fmHangsLater, fmLost, fmRepeated, fmException);
 
   // a camera without device, counts what is done with it
   TFakeCamera = class(TCameraSource)
@@ -1423,7 +1440,11 @@ type
 
 var
   Opened, Reading, Closed, Freed: longint;
-  DriverAnswers: PRTLEvent; // for fmStuck and fmBlocked
+  // Lets one call of the driver return, for the modes that wait in Open (fmStuck),
+  // for the first picture (fmBlocked), after some pictures (fmHangs), or in Open and
+  // Close (fmHangsLater). A thread that has not ended can still use it, so it is
+  // only destroyed after all of them were released
+  DriverAnswers: PRTLEvent;
 
 constructor TFakeCamera.Create(CameraMode: TFakeMode);
 begin
@@ -1440,7 +1461,7 @@ end;
 function TFakeCamera.Open(): boolean;
 begin
   InterLockedIncrement(Opened);
-  if Mode = fmStuck then
+  if Mode in [fmStuck, fmHangsLater] then
     RTLEventWaitFor(DriverAnswers, 60000);
   Result := Mode <> fmMissing;
 end;
@@ -1450,7 +1471,7 @@ begin
   Result := nil;
   SDL_Delay(5);
   InterLockedIncrement(Reading);
-  if (Mode = fmBlocked) and (Pictures = 0) then
+  if ((Mode = fmBlocked) and (Pictures = 0)) or ((Mode = fmHangs) and (Pictures = 3)) then
     RTLEventWaitFor(DriverAnswers, 60000);
   if (Mode = fmNoPictures) or ((Mode = fmLost) and (Pictures = 3)) then
     Exit;
@@ -1466,6 +1487,8 @@ end;
 
 procedure TFakeCamera.Close();
 begin
+  if Mode = fmHangsLater then
+    RTLEventWaitFor(DriverAnswers, 60000);
   InterLockedIncrement(Closed);
 end;
 
@@ -1528,6 +1551,28 @@ var
   function IsReleased(): boolean;
   begin
     Result := (Opened = 1) and (Closed = 1) and (Freed = 1);
+  end;
+
+  // waits for this value of CameraMayBeOn, or some seconds
+  function MayBeOn(Value: boolean): boolean;
+  var
+    I: integer;
+  begin
+    for I := 1 to 400 do
+    begin
+      if CameraMayBeOn() = Value then
+        Exit(true);
+      SDL_Delay(10);
+    end;
+    Result := false;
+  end;
+
+  // False if a thread does not reach the point where the test needs it. It may
+  // still wait for the event then, so the test ends and nothing is freed
+  function IsThere(Good: boolean; const Name: string): boolean;
+  begin
+    Check(Good, Name);
+    Result := Good;
   end;
 
 begin
@@ -1594,30 +1639,61 @@ begin
   SDL_Delay(Camera.OpenTimeout + 200);
   Check(Camera.GetState() = csWaiting, 'camera: this is not a failure');
   RTLEventSetEvent(DriverAnswers);
-  Check(Reaches(csRunning), 'camera: there are pictures when the driver answers');
-  Check(Camera.Stop() and IsReleased() and not Camera.MayBeOn, 'camera: and it is released');
+  if not IsThere(Reaches(csRunning), 'camera: there are pictures when the driver answers') or
+    not IsThere(Camera.Stop() and IsReleased() and not CameraMayBeOn(), 'camera: and it is released') then
+    Exit;
 
   // it is open, but the driver does not return the first picture
-  RTLEventResetEvent(DriverAnswers);
   Use(fmBlocked);
-  Check(Counts(Reading, 1) and Reaches(csWaiting), 'camera: waiting for the first picture');
+  if not IsThere(Counts(Reading, 1) and Reaches(csWaiting), 'camera: waiting for the first picture') then
+    Exit;
+  Check(not CameraMayBeOn(), 'camera: this is known only after it should have stopped');
   Camera.StopTimeout := 500;
   Camera.CancelTimeout := 0;
   Start := SDL_GetTicks();
-  Check(not Camera.Stop() and (SDL_GetTicks() - Start >= 500) and Camera.MayBeOn and CameraBusy() and (Closed = 0),
+  Check(not Camera.Stop() and (SDL_GetTicks() - Start >= 500) and CameraMayBeOn() and CameraBusy() and (Closed = 0),
         'camera: an open one gets time to stop, and it is known that it may be on');
   RTLEventSetEvent(DriverAnswers);
-  Check(Counts(Freed, 1) and IsReleased() and not CameraBusy(), 'camera: it is switched off when the driver answers');
+  if not IsThere(Counts(Freed, 1), 'camera: the driver answers') then
+    Exit;
+  Check(IsReleased() and not CameraBusy() and not CameraMayBeOn(), 'camera: it is switched off when the driver answers');
+
+  // no more pictures, given up, and the player tries it again
+  Use(fmHangs);
+  if not IsThere(Reaches(csRunning) and Reaches(csLost), 'camera: the driver does not return a later picture') then
+    Exit;
+  Check(not Camera.Stop() and CameraMayBeOn(), 'camera: it may be on');
+  Camera.CancelTimeout := 3000;
+  Camera.Start(TFakeCamera.Create(fmGood));
+  Check(Reaches(csWaiting) and CameraMayBeOn(), 'camera: also while the next one waits');
+  Check(Camera.Stop() and (Opened = 1) and (Freed = 1) and CameraMayBeOn(), 'camera: and after that was cancelled');
+  RTLEventSetEvent(DriverAnswers);
+  if not IsThere(Counts(Freed, 2), 'camera: the driver answers again') then
+    Exit;
+  Check((Opened = 1) and (Closed = 1) and not CameraBusy() and not CameraMayBeOn(), 'camera: then it is off');
+
+  // given up while it was opened, and the driver opens it later but does not close it
+  Use(fmHangsLater);
+  if not IsThere(Counts(Opened, 1), 'camera: the driver opens it') then
+    Exit;
+  Camera.CancelTimeout := 100;
+  Check(not Camera.Stop() and not CameraMayBeOn(), 'camera: it is not open yet');
+  RTLEventSetEvent(DriverAnswers);
+  Check(MayBeOn(true) and (Closed = 0), 'camera: later it may be on');
+  RTLEventSetEvent(DriverAnswers);
+  if not IsThere(Counts(Freed, 1), 'camera: the driver closes it') then
+    Exit;
+  Check(IsReleased() and not CameraMayBeOn(), 'camera: and then it is off');
   Camera.StopTimeout := 3000;
   Camera.CancelTimeout := 3000;
 
-  RTLEventResetEvent(DriverAnswers);
   Use(fmStuck);
-  Check(Counts(Opened, 1), 'camera: the driver is asked');
+  if not IsThere(Counts(Opened, 1), 'camera: the driver is asked') then
+    Exit;
   Camera.CancelTimeout := 100;
   Start := SDL_GetTicks();
   Check(not Camera.Stop() and (SDL_GetTicks() - Start < 1000), 'camera: cancelling does not wait for the driver');
-  Check(not Camera.MayBeOn, 'camera: it was not open yet');
+  Check(not CameraMayBeOn(), 'camera: it was not open yet');
   Check((Camera.GetState() = csOff) and (Closed = 0) and CameraBusy(), 'camera: it is given up');
   Camera.CancelTimeout := 3000;
 

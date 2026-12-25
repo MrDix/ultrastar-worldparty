@@ -72,6 +72,8 @@ type
       procedure Forget();
       procedure Leave();
       procedure SetPictureTexture();
+      procedure Review(const Message: UTF8String);
+      procedure FailWithoutPreview();
       procedure UpdatePicture();
       procedure UpdateCutout();
       procedure Update();
@@ -156,7 +158,7 @@ procedure TScreenPhoto.Leave();
 begin
   Self.Close();
   // no message if the player cancels while the driver still opens the webcam
-  if Self.Camera.MayBeOn and UPhotoCamera.CameraBusy() and not UGraphic.ScreenPopupError.Visible then
+  if UPhotoCamera.CameraMayBeOn() and not UGraphic.ScreenPopupError.Visible then
     UGraphic.ScreenPopupError.ShowPopup(ULanguage.Language.Translate('SING_OPTIONS_WEBCAM_BUSY'));
 end;
 
@@ -191,7 +193,7 @@ begin
     Exit;
   if Self.Camera.Stop() then
     Log.LogStatus('Webcam off', 'TScreenPhoto')
-  else if Self.Camera.MayBeOn then
+  else if UPhotoCamera.CameraMayBeOn() then
     Log.LogError('The driver of the webcam does not answer', 'TScreenPhoto')
   else
     Log.LogStatus('Webcam off as soon as it is open', 'TScreenPhoto');
@@ -260,6 +262,24 @@ begin
     Self.PictureTexture := UTexture.Texture.CreateTexture(Self.Picture, nil);
 end;
 
+{ The only way to the step where the photo can be kept: the player always sees
+  what is saved }
+procedure TScreenPhoto.Review(const Message: UTF8String);
+begin
+  if Self.PictureTexture.TexNum = 0 then
+    Self.SetPictureTexture(); // maybe it works now
+  if Self.PictureTexture.TexNum <> 0 then
+    Self.SetStep(stReview, Message)
+  else
+    Self.FailWithoutPreview();
+end;
+
+procedure TScreenPhoto.FailWithoutPreview();
+begin
+  Log.LogError('Cannot create the texture of the photo', 'TScreenPhoto');
+  Self.SetStep(stFailed, 'SING_PLAYER_PHOTO_NOT_SHOWN');
+end;
+
 procedure TScreenPhoto.UpdateCutout();
 begin
   case Self.Cutout.GetState() of
@@ -270,12 +290,12 @@ begin
         Self.Person := Self.Cutout.TakeResult();
         Self.ShowPerson := Self.Person <> nil;
         Self.SetPictureTexture();
-        Self.SetStep(stReview, 'SING_PLAYER_PHOTO_LIVE');
+        Self.Review('SING_PLAYER_PHOTO_LIVE');
       end;
     cuNoPerson:
-      Self.SetStep(stReview, 'SING_PLAYER_PHOTO_NO_PERSON');
+      Self.Review('SING_PLAYER_PHOTO_NO_PERSON');
     else
-      Self.SetStep(stReview, 'SING_PLAYER_PHOTO_NO_CUTOUT');
+      Self.Review('SING_PLAYER_PHOTO_NO_CUTOUT');
   end;
   Self.Cutout.Cancel(); // finished, frees the memory
 end;
@@ -291,6 +311,12 @@ begin
     Exit;
 
   Self.UpdatePicture();
+  if (Self.Picture <> nil) and (Self.PictureTexture.TexNum = 0) then
+  begin
+    Self.SwitchOff();
+    Self.FailWithoutPreview();
+    Exit;
+  end;
   case Self.Camera.GetState() of
     csWaiting:
       if not Self.Waiting then
@@ -364,8 +390,9 @@ begin
       begin
         Self.ShowPerson := not Self.ShowPerson;
         Self.SetPictureTexture();
-        Self.SetStep(stReview, 'SING_PLAYER_PHOTO_LIVE');
-        Self.Interaction := Self.ButtonSwitch;
+        Self.Review('SING_PLAYER_PHOTO_LIVE');
+        if Self.Button[Self.ButtonSwitch].Visible then
+          Self.Interaction := Self.ButtonSwitch;
         UMusic.AudioPlayback.PlaySound(UMusic.SoundLib.Option);
       end
       else if Self.Interaction = Self.ButtonPhoto then
@@ -385,7 +412,7 @@ begin
               if Saved then
                 Self.Leave()
               else
-                Self.SetStep(stReview, 'SING_PLAYER_PHOTO_NOT_SAVED');
+                Self.Review('SING_PLAYER_PHOTO_NOT_SAVED');
             end;
           stFailed:
             Self.SwitchOn();

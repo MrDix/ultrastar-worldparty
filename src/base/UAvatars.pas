@@ -30,6 +30,7 @@ interface
 
 uses
   SDL2,
+  SysUtils,
   UAvatarFiles,
   UIni,
   UPath,
@@ -69,9 +70,12 @@ type
       function GetTexture(Number, Color: integer): TTexture;
       { the same for the small picture of a player (from 0) in the profiles }
       function GetIcon(Player, Number, Color: integer): TTexture;
-      { adds a picture as last one. Returns its number or 0 if the file is not
-        usable }
-      function Add(const FileName: IPath): integer;
+      { Adds a photo as last picture, which has no file yet. Returns its number, or
+        0 if that is not possible }
+      function AddPhoto(Photo: PSDL_Surface): integer;
+      { Creates the file of this picture, Data is the encoded photo. False if that
+        is not possible, then the picture has to be removed }
+      function SavePhoto(Number: integer; const Data: TBytes): boolean;
       { forgets a picture, the numbers of the following ones become smaller }
       procedure Remove(Number: integer);
       { Reads the folders again. The numbers belong to other pictures then, and
@@ -100,9 +104,9 @@ procedure SetAvatarsList();
 implementation
 
 uses
-  SysUtils,
   UCommon,
   UGraphic,
+  ULog,
   UNote,
   UPathUtils,
   UScreenScore,
@@ -270,39 +274,40 @@ begin
   Result := Self.IconTextures[Player];
 end;
 
-function TAvatarList.Add(const FileName: IPath): integer;
+function TAvatarList.AddPhoto(Photo: PSDL_Surface): integer;
 var
-  Avatar: TAvatarFile;
   Image: PSDL_Surface;
+  Number: integer;
 begin
   Result := 0;
-  if not UAvatarFiles.ReadAvatarFile(FileName, Avatar) then
-    Exit;
-  Image := UAvatarFiles.LoadAvatarImage(FileName, AVATAR_SIZE);
+  Image := UAvatarFiles.SquareImage(Photo, AVATAR_SIZE);
   if Image = nil then
     Exit;
-  Result := Self.Count() + 1;
+  Number := Self.Count() + 1;
   try
-    Self.SetCount(Result);
+    Self.SetCount(Number);
+    Self.Files[Number - 1] := Self.GetFile(0);
+    Self.Images[Number - 1] := Image;
+    Self.Transparent[Number - 1] := UAvatarFiles.IsTransparent(Image);
+    Self.TextureColors[Number - 1] := 0;
+    Self.Textures[Number - 1] := Self.CreateTexture(Number, 0);
+    if Self.Textures[Number - 1].TexNum <> 0 then
+      Exit(Number);
   except
     on E: Exception do // not enough memory
-    begin
-      SDL_FreeSurface(Image);
-      Self.SetCount(Result - 1);
-      Exit(0);
-    end;
+      Log.LogError(E.Message, 'TAvatarList.AddPhoto');
   end;
-  Self.Files[Result - 1] := Avatar;
-  Self.Images[Result - 1] := Image;
-  Self.Transparent[Result - 1] := UAvatarFiles.IsTransparent(Image);
-  Self.TextureColors[Result - 1] := 0;
-  Self.Textures[Result - 1] := Self.CreateTexture(Result, 0);
-  if Self.Textures[Result - 1].TexNum = 0 then
-  begin
-    SDL_FreeSurface(Image);
-    Self.SetCount(Result - 1);
-    Result := 0;
-  end;
+  SDL_FreeSurface(Image);
+  Self.SetCount(Number - 1);
+end;
+
+function TAvatarList.SavePhoto(Number: integer; const Data: TBytes): boolean;
+var
+  Avatar: TAvatarFile;
+begin
+  Result := UAvatarFiles.SavePhoto(UPathUtils.UserAvatarsPath, Data, Now(), Avatar);
+  if Result then
+    Self.Files[Number - 1] := Avatar;
 end;
 
 procedure TAvatarList.Remove(Number: integer);

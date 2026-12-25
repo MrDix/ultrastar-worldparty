@@ -77,7 +77,13 @@ type
       // the following ones are protected by CameraLock
       Picture: PSDL_Surface;
       PictureTime: cardinal;
-      Opened, HasPictures, Failed, Done: boolean;
+      HasPictures, Failed, Done: boolean;
+      IsOpen: boolean;       // the webcam, until it was closed
+      Abandoned: boolean;    // nobody waits for this thread any more
+      StopTime: cardinal;    // since then an open webcam should be closed
+      StopTimeout: cardinal; // and so long it may take
+      { all with CameraLock }
+      function DoesNotStop(): boolean;
       procedure ReadPictures();
     protected
       procedure Execute(); override;
@@ -90,7 +96,6 @@ type
     private
       Thread: TCameraThread;
       StartTime: cardinal;
-      LeftOn: boolean;
     public
       // all in milliseconds
       WaitTimeout: cardinal;   // until csWaiting
@@ -108,11 +113,6 @@ type
         switches the camera off then as soon as the driver returns }
       function Stop(): boolean;
       function GetState(): TCameraState;
-      { Whether the last Stop has given up a camera that was already open, with or
-        without a first picture. It may still be on then. False if the driver was
-        still opening it, no matter how long: that is no problem the player has to
-        know }
-      property MayBeOn: boolean read LeftOn;
       { the newest picture if there is a new one, or nil. The caller frees it }
       function GetPicture(): PSDL_Surface;
   end;
@@ -122,6 +122,11 @@ function CameraSupported(): boolean;
 { whether a thread still uses the webcam. After Stop only if the driver has not
   answered yet }
 function CameraBusy(): boolean;
+{ Whether a webcam that was switched off may still be on because its driver does
+  not answer, no matter which TPhotoCamera has used it and what was started
+  since. False while a driver is still opening the webcam, no matter how long:
+  that is no problem the player has to know }
+function CameraMayBeOn(): boolean;
 { Ends the process at once if a TPhotoCamera was used, otherwise it does nothing.
   Also called automatically at every end of the process, before the units are
   finalized }
@@ -151,9 +156,10 @@ uses
   UPath;
 
 var
-  // 1 while a thread uses the webcam. The library is not made for two at the same
-  // time, and there can be an old one if a driver does not answer.
-  CameraUsers: longint = 0;
+  // The thread that uses the webcam, protected by CameraLock. The library is not
+  // made for two at the same time, and this can be an old one if a driver does not
+  // answer. The thread resets it before its end.
+  CameraUser: TCameraThread = nil;
   // only used in the main thread
   CameraUsed: boolean = false;
   // Exists until the end of the process: a thread that was given up frees its own
@@ -223,7 +229,16 @@ end;
 
 function CameraBusy(): boolean;
 begin
-  Result := InterLockedExchangeAdd(CameraUsers, 0) > 0;
+  EnterCriticalSection(CameraLock);
+  Result := CameraUser <> nil;
+  LeaveCriticalSection(CameraLock);
+end;
+
+function CameraMayBeOn(): boolean;
+begin
+  EnterCriticalSection(CameraLock);
+  Result := (CameraUser <> nil) and CameraUser.Abandoned and CameraUser.DoesNotStop();
+  LeaveCriticalSection(CameraLock);
 end;
 
 { The usual end is not safe while a thread is in the driver: the thread would go
@@ -451,13 +466,22 @@ begin
   Self.Source.Free;
 end;
 
+function TCameraThread.DoesNotStop(): boolean;
+begin
+  Result := Self.Terminated and Self.IsOpen and (Elapsed(Self.StopTime) >= Self.StopTimeout);
+end;
+
 procedure TCameraThread.Execute();
 var
   Mine: boolean;
 begin
   // wait for an older thread if its driver has not returned yet
   repeat
-    Mine := InterLockedCompareExchange(CameraUsers, 1, 0) = 0;
+    EnterCriticalSection(CameraLock);
+    Mine := CameraUser = nil;
+    if Mine then
+      CameraUser := Self;
+    LeaveCriticalSection(CameraLock);
     if not Mine then
       SDL_Delay(20);
   until Mine or Self.Terminated;
@@ -474,6 +498,11 @@ begin
         try
           if Self.Source.Open() then
           begin
+            EnterCriticalSection(CameraLock);
+            Self.IsOpen := true;
+            if Self.Terminated then // the time to stop begins only now
+              Self.StopTime := SDL_GetTicks();
+            LeaveCriticalSection(CameraLock);
             UCommon.DisableFloatingPointExceptions(); // a driver can change this
             Self.ReadPictures();
           end;
@@ -486,10 +515,12 @@ begin
     {$IFDEF MSWINDOWS}
     CoUninitialize();
     {$ENDIF}
-    InterLockedExchange(CameraUsers, 0);
   end;
 
   EnterCriticalSection(CameraLock);
+  Self.IsOpen := false;
+  if Mine then
+    CameraUser := nil;
   Self.Failed := true;
   Self.Done := true;
   LeaveCriticalSection(CameraLock);
@@ -523,9 +554,6 @@ var
 begin
   LastDigest := 0;
   OpenTime := SDL_GetTicks();
-  EnterCriticalSection(CameraLock);
-  Self.Opened := true;
-  LeaveCriticalSection(CameraLock);
   while not Self.Terminated and (Self.HasPictures or (Elapsed(OpenTime) <= Self.OpenTimeout)) do
   begin
     Before := SDL_GetTicks();
@@ -577,34 +605,32 @@ procedure TPhotoCamera.Start(Source: TCameraSource);
 begin
   Self.Stop();
   CameraUsed := true;
-  Self.LeftOn := false;
   Self.StartTime := SDL_GetTicks();
   Self.Thread := TCameraThread.Create(Source, Self.OpenTimeout);
 end;
 
 function TPhotoCamera.Stop(): boolean;
-var
-  StopTime, Timeout: cardinal;
 begin
   Result := true;
   if Self.Thread = nil then
     Exit;
 
+  EnterCriticalSection(CameraLock);
   Self.Thread.Terminate();
-  StopTime := SDL_GetTicks();
+  Self.Thread.StopTime := SDL_GetTicks();
+  Self.Thread.StopTimeout := Self.StopTimeout;
+  LeaveCriticalSection(CameraLock);
   repeat
     EnterCriticalSection(CameraLock);
     // Execute is skipped if the thread was stopped before it could start
     Result := Self.Thread.Done or Self.Thread.Finished;
-    if Self.Thread.Opened then
-      Timeout := Self.StopTimeout
-    else // this can take long, and the player wants to go on
-      Timeout := Self.CancelTimeout;
-    if not Result and (Elapsed(StopTime) >= Timeout) then
+    // opening can take long, and the player wants to go on
+    if not Result and (Self.Thread.DoesNotStop() or
+      (not Self.Thread.IsOpen and (Elapsed(Self.Thread.StopTime) >= Self.CancelTimeout))) then
     begin
       // the thread frees itself at its end and must not be used any more
+      Self.Thread.Abandoned := true;
       Self.Thread.FreeOnTerminate := true;
-      Self.LeftOn := Self.Thread.Opened;
       LeaveCriticalSection(CameraLock);
       Self.Thread := nil;
       Exit;

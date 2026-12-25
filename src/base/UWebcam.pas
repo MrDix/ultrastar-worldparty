@@ -41,6 +41,7 @@ type
   TWebcam = class
     private
       Enabled: boolean;
+      Refused: boolean; // by the last Restart, because of the thread of a photo
       CurrentFrame: PIplImage;
       LastFrame: PIplImage;
       Mutex: PSDL_Mutex;
@@ -103,7 +104,8 @@ var
 begin
   Self.Release();
   // the thread of a photo may still wait for a driver that does not answer
-  if UPhotoCamera.CameraBusy() then
+  Self.Refused := UPhotoCamera.CameraBusy();
+  if Self.Refused then
     Exit;
   if (UIni.Ini.WebCamID <> 0) and Assigned(cvCreateCameraCapture) then
     try
@@ -123,7 +125,7 @@ end;
 
 function TWebcam.GetProblem(): string;
 begin
-  if UPhotoCamera.CameraBusy() then
+  if Self.Refused then // not the current state, the thread may have ended since then
     Result := 'SING_OPTIONS_WEBCAM_BUSY'
   else
     Result := 'SING_OPTIONS_WEBCAM_NO_WEBCAM';

@@ -482,24 +482,31 @@ begin
     Self.Photo.Open(Self.PlayerNames[Self.PlayerIndex], UThemes.GetPlayerColor(Self.Num[Self.PlayerIndex]), @Self.KeepPhoto);
 end;
 
-{ the photo becomes the picture of the current player }
+{ The photo becomes the picture of the current player. The file is written when
+  everything else is ready, so there never is a file that has to be removed }
 function TScreenPlayerSelector.KeepPhoto(Image: PSDL_Surface): boolean;
 var
-  FileName, Target: IPath;
+  Data: TBytes;
   Number: integer;
 begin
   Result := false;
-  FileName := UAvatarFiles.SavePhoto(UPathUtils.UserAvatarsPath, Image, SysUtils.Now());
-  if FileName.IsUnset() then
+  Data := UAvatarFiles.EncodePhoto(Image);
+  if Data = nil then
     Exit;
-  Number := UAvatars.GetAvatarsList().Add(FileName);
+  Number := UAvatars.GetAvatarsList().AddPhoto(Image);
   if Number = 0 then
   begin
-    ULog.Log.LogError('Cannot use the new photo "' + FileName.ToNative() + '"', 'TScreenPlayerSelector');
-    UAvatarFiles.MoveToSubfolder(FileName, Target); //the player is told that nothing was saved
+    ULog.Log.LogError('Cannot use the new photo', 'TScreenPlayerSelector');
     Exit;
   end;
   Self.GenerateAvatars();
+  if not UAvatars.GetAvatarsList().SavePhoto(Number, Data) then
+  begin
+    UAvatars.GetAvatarsList().Remove(Number);
+    Self.GenerateAvatars();
+    Self.RefreshProfile();
+    Exit;
+  end;
   Self.ChooseAvatar(Number);
   Self.RefreshProfile();
   Self.SavePictures();
