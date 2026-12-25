@@ -128,8 +128,7 @@ type
       TextTotalScore:       array[1..UIni.IMaxPlayerCount] of integer;
 
       PlayerStatic:         array[1..UIni.IMaxPlayerCount] of array of integer;
-      AvatarStatic:         array[1..UIni.IMaxPlayerCount] of integer;
-      AvatarStaticRef:      array[1..UIni.IMaxPlayerCount] of Integer;
+      AvatarStatic:         array[1..UIni.IMaxPlayerCount] of integer; // index of player
       { texture pairs for swapping when screens = 2
         first array level: index of player ( actually this is a position
           1    - Player 1 if PlayersPlay = 1 <- we don't need swapping here
@@ -586,7 +585,7 @@ begin
           LoadColor(R, G, B, Color);
 
           with Theme.Score.PlayerStatic[P, I] do
-            PlayerStaticTextures[P, I, 2].Tex := Texture.LoadTexture(Skin.GetTextureFileName(Tex), Typ, RGBFloatToInt(R, G, B));
+            PlayerStaticTextures[P, I, 2].Tex := LoadOwnTexture(Skin.GetTextureFileName(Tex), Typ, RGBFloatToInt(R, G, B));
 
           PlayerStaticTextures[P, I, 2].Tex.X := Statics[PlayerStatic[P, I]].Texture.X;
           PlayerStaticTextures[P, I, 2].Tex.Y := Statics[PlayerStatic[P, I]].Texture.Y;
@@ -652,7 +651,7 @@ begin
           LoadColor(R, G, B, Color);
 
           with ThemeStatic do
-            PlayerBoxTextures[P, I, 2].Tex := Texture.LoadTexture(Skin.GetTextureFileName(Tex), Typ, RGBFloatToInt(R, G, B));
+            PlayerBoxTextures[P, I, 2].Tex := LoadOwnTexture(Skin.GetTextureFileName(Tex), Typ, RGBFloatToInt(R, G, B));
 
             PlayerBoxTextures[P, I, 2].Tex.X := Statics[StaticNum].Texture.X;
             PlayerBoxTextures[P, I, 2].Tex.Y := Statics[StaticNum].Texture.Y;
@@ -767,13 +766,10 @@ begin
         Text[TextTotalScore[I + 1 + Max]].ColG := Col.G;
         Text[TextTotalScore[I + 1 + Max]].ColB := Col.B;
       end;
-      if((PlayersPlay > Max) and (Screen = 2)) then
+      if (PlayersPlay > Max) then
       begin
-        Statics[AvatarStaticRef[PlayersPlay-Max+I+1]].Visible:=true;
-      end
-      else if((PlayersPlay > Max) and (Screen = 1)) then
-      begin
-        Statics[AvatarStaticRef[PlayersPlay-Max+I+1]].Visible:=false;
+        Statics[AvatarStatic[I + 1]].Visible := (Screen = 1);
+        Statics[AvatarStatic[I + 1 + Max]].Visible := (Screen = 2);
       end;
     end;
 
@@ -801,7 +797,7 @@ var
   I: integer;
   R, G, B: real;
   Col2: integer;
-  ArrayStartModifier: integer;
+  ArrayStartModifier, Position: integer;
   AvatarPlayerTextures: UAvatars.TAvatarPlayerTextures;
 begin
   inherited Create;
@@ -854,27 +850,23 @@ begin
 
     //## the bars that visualize the score ##
 
-    //rating pictures that show a picture according to your rate
-    for I := 0 to 7 do
-      Tex_Score_Ratings[I] := UTexture.Texture.LoadTexture('Rating_'+IntToStr(I), TEXTURE_TYPE_TRANSPARENT);
-
     //NoteBar ScoreBar
     LoadColor(R, G, B, 'P' + IntToStr(Player) + 'Dark');
     Col2 := $10000 * Round(R*255) + $100 * Round(G*255) + Round(B*255);
-    Tex_Score_NoteBarLevel_Dark[Player] := Texture.LoadTexture(Skin.GetTextureFileName('ScoreLevel_Dark'), TEXTURE_TYPE_COLORIZED, Col2);
-    Tex_Score_NoteBarRound_Dark[Player] := Texture.LoadTexture(Skin.GetTextureFileName('ScoreLevel_Dark_Round'), TEXTURE_TYPE_COLORIZED, Col2);
+    Tex_Score_NoteBarLevel_Dark[Player] := LoadOwnTexture(Skin.GetTextureFileName('ScoreLevel_Dark'), TEXTURE_TYPE_COLORIZED, Col2);
+    Tex_Score_NoteBarRound_Dark[Player] := LoadOwnTexture(Skin.GetTextureFileName('ScoreLevel_Dark_Round'), TEXTURE_TYPE_COLORIZED, Col2);
 
     //LineBonus ScoreBar
     LoadColor(R, G, B, 'P' + IntToStr(Player) + 'Light');
     Col2 := $10000 * Round(R*255) + $100 * Round(G*255) + Round(B*255);
-    Tex_Score_NoteBarLevel_Light[Player] := Texture.LoadTexture(Skin.GetTextureFileName('ScoreLevel_Light'), TEXTURE_TYPE_COLORIZED, Col2);
-    Tex_Score_NoteBarRound_Light[Player] := Texture.LoadTexture(Skin.GetTextureFileName('ScoreLevel_Light_Round'), TEXTURE_TYPE_COLORIZED, Col2);
+    Tex_Score_NoteBarLevel_Light[Player] := LoadOwnTexture(Skin.GetTextureFileName('ScoreLevel_Light'), TEXTURE_TYPE_COLORIZED, Col2);
+    Tex_Score_NoteBarRound_Light[Player] := LoadOwnTexture(Skin.GetTextureFileName('ScoreLevel_Light_Round'), TEXTURE_TYPE_COLORIZED, Col2);
 
     //GoldenNotes ScoreBar
     LoadColor(R, G, B, 'P' + IntToStr(Player) + 'Lightest');
     Col2 := $10000 * Round(R*255) + $100 * Round(G*255) + Round(B*255);
-    Tex_Score_NoteBarLevel_Lightest[Player] := Texture.LoadTexture(Skin.GetTextureFileName('ScoreLevel_Lightest'), TEXTURE_TYPE_COLORIZED, Col2);
-    Tex_Score_NoteBarRound_Lightest[Player] := Texture.LoadTexture(Skin.GetTextureFileName('ScoreLevel_Lightest_Round'), TEXTURE_TYPE_COLORIZED, Col2);
+    Tex_Score_NoteBarLevel_Lightest[Player] := LoadOwnTexture(Skin.GetTextureFileName('ScoreLevel_Lightest'), TEXTURE_TYPE_COLORIZED, Col2);
+    Tex_Score_NoteBarRound_Lightest[Player] := LoadOwnTexture(Skin.GetTextureFileName('ScoreLevel_Lightest_Round'), TEXTURE_TYPE_COLORIZED, Col2);
 
     //textures
     aPlayerScoreScreenTextures[Player].Score_NoteBarLevel_Dark     := Tex_Score_NoteBarLevel_Dark[Player];
@@ -886,6 +878,10 @@ begin
     aPlayerScoreScreenTextures[Player].Score_NoteBarLevel_Lightest := Tex_Score_NoteBarLevel_Lightest[Player];
     aPlayerScoreScreenTextures[Player].Score_NoteBarRound_Lightest := Tex_Score_NoteBarRound_Lightest[Player];
   end;
+
+  //rating pictures that show a picture according to your rate
+  for I := 0 to 7 do
+    Tex_Score_Ratings[I] := LoadOwnTexture(Skin.GetTextureFileName('Rating_' + IntToStr(I)), TEXTURE_TYPE_TRANSPARENT);
 
   // avatars
   case PlayersPlay of
@@ -910,30 +906,23 @@ begin
   AvatarPlayerTextures := UAvatars.GetAvatarsList().GetPlayers();
   for I := 1 to PlayersPlay do
   begin
-    if((Screens = 2) and (PlayersPlay > 3) and (I > Trunc(PlayersPlay/2))) then
+    // the second screen has the same positions as the first one
+    Position := I + ArrayStartModifier;
+    if (Screens = 2) and (PlayersPlay > 3) and (I > PlayersPlay div 2) then
+      Position := Position - PlayersPlay div 2;
+
+    AvatarStatic[I] := AddStatic(Theme.Score.AvatarStatic[Position]);
+    with Statics[AvatarStatic[I]] do
     begin
-      AvatarStatic[I + ArrayStartModifier] := AddStatic(Theme.Score.AvatarStatic[I-Trunc(PlayersPlay/2) + ArrayStartModifier]);
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture := AvatarPlayerTextures[I];
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture.X := Theme.Score.AvatarStatic[I-Trunc(PlayersPlay/2) + ArrayStartModifier].X;
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture.Y := Theme.Score.AvatarStatic[I-Trunc(PlayersPlay/2) + ArrayStartModifier].Y;
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture.H := Theme.Score.AvatarStatic[I-Trunc(PlayersPlay/2) + ArrayStartModifier].H;
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture.W := Theme.Score.AvatarStatic[I-Trunc(PlayersPlay/2) + ArrayStartModifier].W;
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture.Z := Theme.Score.AvatarStatic[I-Trunc(PlayersPlay/2) + ArrayStartModifier].Z;
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture.Alpha := Theme.Score.AvatarStatic[I-Trunc(PlayersPlay/2) + ArrayStartModifier].Alpha;
-    end
-    else
-    begin
-      AvatarStatic[I + ArrayStartModifier] := AddStatic(Theme.Score.AvatarStatic[I + ArrayStartModifier]);
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture := AvatarPlayerTextures[I];
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture.X := Theme.Score.AvatarStatic[I + ArrayStartModifier].X;
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture.Y := Theme.Score.AvatarStatic[I + ArrayStartModifier].Y;
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture.H := Theme.Score.AvatarStatic[I + ArrayStartModifier].H;
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture.W := Theme.Score.AvatarStatic[I + ArrayStartModifier].W;
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture.Z := Theme.Score.AvatarStatic[I + ArrayStartModifier].Z;
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture.Alpha := Theme.Score.AvatarStatic[I + ArrayStartModifier].Alpha;
+      Texture := AvatarPlayerTextures[I];
+      Texture.X := Theme.Score.AvatarStatic[Position].X;
+      Texture.Y := Theme.Score.AvatarStatic[Position].Y;
+      Texture.H := Theme.Score.AvatarStatic[Position].H;
+      Texture.W := Theme.Score.AvatarStatic[Position].W;
+      Texture.Z := Theme.Score.AvatarStatic[Position].Z;
+      Texture.Alpha := Theme.Score.AvatarStatic[Position].Alpha;
+      Visible := true;
     end;
-    Statics[AvatarStatic[I + ArrayStartModifier]].Visible := true;
-    AvatarStaticRef[I]:=AvatarStatic[I + ArrayStartModifier];
   end;
 
   if (PlayersPlay <= 3) or (Screens = 2) then

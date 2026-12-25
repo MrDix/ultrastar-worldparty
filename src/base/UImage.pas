@@ -70,6 +70,11 @@ function LoadImage(const Filename: IPath): PSDL_Surface;
 function PixelFormatEquals(fmt1, fmt2: PSDL_PixelFormat): boolean;
 procedure ScaleImage(var ImgSurface: PSDL_Surface; Width, Height: cardinal);
 procedure FitImage(var ImgSurface: PSDL_Surface; Width, Height: cardinal);
+
+{ a copy as SDL_PIXELFORMAT_ABGR8888. Its pixels are not blended when they are
+  copied into another surface as in FitImage, which would darken those that are
+  half transparent }
+function CopyImage(Surface: PSDL_Surface): PSDL_Surface;
 procedure ColorizeImage(ImgSurface: PSDL_Surface; NewColor: cardinal);
 
 implementation
@@ -593,6 +598,13 @@ begin
   SDL_BlitSurface(TempSurface, nil, ImgSurface, nil);
 
   SDL_FreeSurface(TempSurface);
+end;
+
+function CopyImage(Surface: PSDL_Surface): PSDL_Surface;
+begin
+  Result := SDL_ConvertSurfaceFormat(Surface, SDL_PIXELFORMAT_ABGR8888, 0);
+  if Result <> nil then
+    SDL_SetSurfaceBlendMode(Result, SDL_BLENDMODE_NONE);
 end;
 
 procedure ColorizeImage(ImgSurface: PSDL_Surface; NewColor: longword);

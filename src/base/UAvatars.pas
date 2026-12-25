@@ -29,32 +29,46 @@ interface
 {$I switches.inc}
 
 uses
-  SysUtils,
-  Classes,
+  SDL2,
+  UAvatarFiles,
   UIni,
-  UPath,
   UTexture;
 
 type
-  TAvatar = class
-    Id: integer;
-    MD5: string;
-    Texture: TTexture;
-  end;
-
   TAvatarPlayerTextures = array[1..UIni.IMaxPlayerCount] of TTexture;
 
+  { the player logo (number 0) and the own pictures (from 1), see UAvatarFiles }
   TAvatarList = class
     private
-      Avatars: TFPList;
+      Files: TAvatarFiles;
+      Images: array of PSDL_Surface;
+      Textures: array of TTexture;
       AvatarPlayerTextures: TAvatarPlayerTextures;
       AvatarPlayerNoTextures: TAvatarPlayerTextures;
+      FramedTextures: TAvatarPlayerTextures; // own pictures in AvatarPlayerTextures
+      PartyColors: boolean;
+      { Makes the textures of GetPlayers new, the old ones are not valid any
+        more. Only for LoadConfig, which also makes the screens new that have
+        copies of them }
+      procedure SetPlayers(Party: boolean);
     public
       constructor Create();
-      function GetAvatars(): TFPList;
+      function Count(): integer; // own pictures
+      function GetFile(Number: integer): TAvatarFile; // empty for the logo
+      function GetTexture(Number: integer): TTexture;
+      { What is saved for the player (from 0) in the settings, the file can be
+        missing }
+      function GetSavedFile(Player: integer): TAvatarFile;
+      { number of the saved picture of the player (from 0), 0 for the logo }
+      function GetSaved(Player: integer): integer;
+      { valid until the next LoadConfig, only for screens that it creates }
       function GetPlayers(): TAvatarPlayerTextures;
       function GetPlayersNo(): TAvatarPlayerTextures;
+      { new sing and score screens with the pictures and colors of the players,
+        or only with logos if the singers are teams or players of a party }
       procedure LoadConfig(Party: boolean = false);
+      { back to the players, their colors and pictures after a party }
+      procedure EndParty();
   end;
 
 function GetAvatarsList(): TAvatarList;
@@ -63,15 +77,18 @@ procedure SetAvatarsList();
 implementation
 
 uses
+  SysUtils,
   UCommon,
-  UFilesystem,
   UGraphic,
+  UNote,
   UPathUtils,
   UScreenScore,
   UScreenSingController,
   USkins,
-  UThemes,
-  md5;
+  UThemes;
+
+const
+  AVATAR_SIZE = 256; // pixels
 
 var
   AvatarsList: TAvatarList;
@@ -87,43 +104,81 @@ begin
 end;
 
 constructor TAvatarList.Create();
-const
-  Extensions: array [0..1] of string = ('jpg', 'png');
 var
-  I: integer;
-  Iterator: IFileIterator;
-  Extension: string;
-  FileInfo: TFileInfo;
-  Path: IPath;
-  Avatar: TAvatar;
+  I, Used: integer;
+  Image: PSDL_Surface;
 begin
   inherited Create();
-  Self.Avatars := TFPList.Create();
-  I := 1;
-  for Extension in Extensions do
+  Self.Files := UAvatarFiles.FindAvatarFiles([UPathUtils.UserAvatarsPath, UPathUtils.AvatarsPath]);
+  SetLength(Self.Images, Length(Self.Files));
+  SetLength(Self.Textures, Length(Self.Files));
+  Used := 0;
+  for I := 0 to High(Self.Files) do
   begin
-    Iterator := UFilesystem.FileSystem.FileFind(UPathUtils.AvatarsPath.Append('*.' + Extension), 0);
-    while Iterator.HasNext() do
+    Image := UAvatarFiles.LoadAvatarImage(Self.Files[I].FileName, AVATAR_SIZE);
+    if Image = nil then //broken file
+      Continue;
+
+    Self.Textures[Used] := UTexture.Texture.CreateTexture(Image, Self.Files[I].FileName);
+    if Self.Textures[Used].TexNum = 0 then
     begin
-      FileInfo := Iterator.Next();
-      Avatar := TAvatar.Create();
-      Avatar.Id := I;
-      Path := UPathUtils.AvatarsPath.Append(FileInfo.Name);
-      Avatar.MD5 := MD5Print(MD5File(Path.ToNative()));
-      Avatar.Texture := UTexture.Texture.LoadTexture(Path);
-      Self.Avatars.Add(Avatar);
-      Inc(I);
+      SDL_FreeSurface(Image);
+      Continue;
     end;
+
+    Self.Files[Used] := Self.Files[I];
+    Self.Images[Used] := Image;
+    Inc(Used);
   end;
+  SetLength(Self.Files, Used);
+  SetLength(Self.Images, Used);
+  SetLength(Self.Textures, Used);
+
   for I := 1 to UIni.IMaxPlayerCount do
     Self.AvatarPlayerNoTextures[I] := UTexture.Texture.LoadTexture(USkins.Skin.GetTextureFileName('NoAvatar_P' + IntToStr(I)), TEXTURE_TYPE_TRANSPARENT, $FFFFFF);
 
   Self.LoadConfig();
 end;
 
-function TAvatarList.GetAvatars(): TFPList;
+function TAvatarList.Count(): integer;
 begin
-  Result := Self.Avatars;
+  Result := Length(Self.Files);
+end;
+
+function TAvatarList.GetFile(Number: integer): TAvatarFile;
+begin
+  if Number > 0 then
+    Result := Self.Files[Number - 1]
+  else
+  begin
+    Result.Name := '';
+    Result.MD5 := '';
+    Result.Shared := false;
+    Result.AlsoShared := false;
+    Result.FileName := nil;
+  end;
+end;
+
+function TAvatarList.GetSavedFile(Player: integer): TAvatarFile;
+begin
+  Result := Self.GetFile(0);
+  Result.Name := UIni.Ini.PlayerAvatarFile[Player];
+  Result.MD5 := UIni.Ini.PlayerAvatar[Player];
+  Result.Shared := UIni.Ini.PlayerAvatarShared[Player];
+end;
+
+function TAvatarList.GetTexture(Number: integer): TTexture;
+begin
+  if Number > 0 then
+    Result := Self.Textures[Number - 1]
+  else
+    Result := Self.AvatarPlayerNoTextures[1];
+end;
+
+function TAvatarList.GetSaved(Player: integer): integer;
+begin
+  Result := UAvatarFiles.FindAvatar(Self.Files, UIni.Ini.PlayerAvatarFile[Player], UIni.Ini.PlayerAvatar[Player],
+    UIni.Ini.PlayerAvatarShared[Player]);
 end;
 
 function TAvatarList.GetPlayers(): TAvatarPlayerTextures;
@@ -136,38 +191,77 @@ begin
   Result := Self.AvatarPlayerNoTextures;
 end;
 
-procedure TAvatarList.LoadConfig(Party: boolean = false);
+procedure TAvatarList.SetPlayers(Party: boolean);
 var
-  Avatar: TAvatar;
   Col: TRGB;
-  I, J: Integer;
+  I, Number: integer;
+  Framed: PSDL_Surface;
 begin
-  if not Party then
-    for I := 0 to Self.Avatars.Count - 1 do
+  Self.PartyColors := Party;
+  for I := 1 to UIni.IMaxPlayerCount do
+  begin
+    //the color of the notes in the sing screen
+    Col := UThemes.GetPlayerColor(UIni.Ini.SingColor[I - 1]);
+    Number := 0;
+    if not Party then
+      Number := Self.GetSaved(I - 1);
+
+    if Self.FramedTextures[I].TexNum <> 0 then
+      UTexture.Texture.UnLoadTexture(Self.FramedTextures[I]);
+
+    if Number > 0 then
     begin
-      Avatar := TAvatar(Self.Avatars[I]);
-      J := UCommon.GetArrayIndex(UIni.Ini.PlayerAvatar, Avatar.MD5);
-      if J <> -1 then
-        Self.AvatarPlayerTextures[J + 1] := Avatar.Texture;
+      Framed := UAvatarFiles.AddFrame(Self.Images[Number - 1], Col.R, Col.G, Col.B);
+      if Framed <> nil then
+      begin
+        Self.FramedTextures[I] := UTexture.Texture.CreateTexture(Framed, Self.Files[Number - 1].FileName);
+        SDL_FreeSurface(Framed);
+        if Self.FramedTextures[I].TexNum <> 0 then
+        begin
+          Self.AvatarPlayerTextures[I] := Self.FramedTextures[I];
+          Continue;
+        end;
+      end;
     end;
 
-  for I := 1 to High(Self.AvatarPlayerTextures) do
-    if Party or (Self.AvatarPlayerTextures[I].TexNum = 0) then
-    begin
-      Self.AvatarPlayerTextures[I] := Self.AvatarPlayerNoTextures[I];
-      Col := UThemes.GetPlayerColor(UIni.Ini.PlayerColor[I]);
-      Self.AvatarPlayerTextures[I].ColR := Col.R;
-      Self.AvatarPlayerTextures[I].ColG := Col.G;
-      Self.AvatarPlayerTextures[I].ColB := Col.B;
-    end;
+    Self.AvatarPlayerTextures[I] := Self.AvatarPlayerNoTextures[I];
+    Self.AvatarPlayerTextures[I].ColR := Col.R;
+    Self.AvatarPlayerTextures[I].ColG := Col.G;
+    Self.AvatarPlayerTextures[I].ColB := Col.B;
+  end;
+end;
+
+procedure TAvatarList.LoadConfig(Party: boolean = false);
+begin
+  Self.SetPlayers(Party);
+  if not Party then //needed to create the score screen
+    UNote.PlayersPlay := StrToInt(UIni.IPlayers[UIni.Ini.Players]);
 
   UThemes.LoadPlayersColors();
   UThemes.Theme.ThemeScoreLoad();
   if Assigned(UGraphic.ScreenScore) then
   begin
+    //the menus only have the addresses of these variables, not the screens
+    FreeAndNil(UGraphic.ScreenScore);
+    FreeAndNil(UGraphic.ScreenSing);
     UGraphic.ScreenScore := UScreenScore.TScreenScore.Create();
     UGraphic.ScreenSing := UScreenSingController.TScreenSingController.Create();
   end;
+end;
+
+procedure TAvatarList.EndParty();
+var
+  I: integer;
+  Changed: boolean;
+begin
+  Changed := Self.PartyColors;
+  for I := 0 to UIni.IMaxPlayerCount - 1 do
+  begin
+    Changed := Changed or (UIni.Ini.SingColor[I] <> UIni.Ini.PlayerColor[I]);
+    UIni.Ini.SingColor[I] := UIni.Ini.PlayerColor[I];
+  end;
+  if Changed then
+    Self.LoadConfig();
 end;
 
 end.

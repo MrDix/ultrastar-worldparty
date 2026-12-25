@@ -196,6 +196,7 @@ type
     procedure EndSong;
 
     constructor Create; override;
+    destructor Destroy; override;
     procedure OnShow; override;
     procedure OnShowFinish; override;
     procedure OnHide; override;
@@ -686,6 +687,21 @@ begin
   FeedbackDialog := TSingFeedbackDialog.Create();
 
   ClearSettings;
+end;
+
+destructor TScreenSingController.Destroy;
+begin
+  // Finish has already taken the clocks away from the playback and the lyrics
+  fLyricsSync.Free;
+  fMusicSync.Free;
+  Lyrics.Free;
+  LyricsDuetP1.Free;
+  LyricsDuetP2.Free;
+  Scores.Free;
+  eSongLoaded.Free;
+  FeedbackDialog.Free;
+  FreeAndNil(screenSingViewRef);
+  inherited;
 end;
 
 procedure TScreenSingController.OnShow;

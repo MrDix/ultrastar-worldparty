@@ -42,7 +42,6 @@ uses
   UDisplay,
   UMusic,
   UPartyTournament,
-  UScreenSingController,
   UScreenPartyTournamentWin,
   UThemes;
 
@@ -119,6 +118,7 @@ uses
   UMain,
   ULanguage,
   ULog,
+  UAvatars,
   UUnicodeUtils, UMenuText;
 
 procedure OnFinish(Value: boolean; Data: Pointer);
@@ -161,10 +161,8 @@ begin
             Ini.SingColor[0] := Num[0];
             Ini.SingColor[1] := Num[1];
 
-            LoadPlayersColors;
-
-            freeandnil(ScreenSing);
-            ScreenSing  := TScreenSingController.Create;
+            //new sing and score screens with the colors of both players
+            UAvatars.GetAvatarsList().LoadConfig(true);
 
             AudioPlayback.PlaySound(SoundLib.Start);
             FadeTo(@ScreenSong);

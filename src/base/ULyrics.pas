@@ -214,6 +214,8 @@ begin
   UpperLine.Free;
   LowerLine.Free;
   QueueLine.Free;
+  Texture.UnLoadTexture(IndicatorTex);
+  Texture.UnLoadTexture(BallTex);
   inherited;
 end;
 

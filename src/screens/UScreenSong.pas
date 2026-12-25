@@ -1375,6 +1375,7 @@ begin
   begin
     UNote.PlayersPlay:= StrToInt(UIni.IPlayers[UIni.Ini.Players]); //FIXME set this variable is needed to see avatars in scores screen!
     UGraphic.ScreenScore := UScreenScore.TScreenScore.Create();
+    FreeAndNil(UGraphic.ScreenSing); //of a party, or with the theme before
     UGraphic.ScreenSing := UScreenSingController.TScreenSingController.Create();
     UGraphic.ScreenSongMenu := UScreenSongMenu.TScreenSongMenu.Create();
     UGraphic.ScreenPopupScoreDownload := UScreenPopup.TScreenPopupScoreDownload.Create();
@@ -1408,7 +1409,7 @@ begin
   if Mode = smMedley then
     Mode := smNormal;
 
-  UNote.PlayersPlay := IfThen(UIni.Ini.Players = 3, 6, UIni.Ini.Players + 1);
+  UNote.PlayersPlay := StrToInt(UIni.IPlayers[UIni.Ini.Players]);
 
   Visible := not (Self.Mode = smPartyChallenge);
   Self.Statics[Self.SearchIcon].Visible := Visible;

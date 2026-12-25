@@ -199,6 +199,7 @@ type
 
       // constructor just sets some standard settings
       constructor Create;
+      destructor Destroy; override;
 
       // adds a position to array and increases position count
       procedure AddPosition(const pPosition: PScorePosition);
@@ -329,6 +330,18 @@ begin
     end;
     Self.Tex_SingLineBonusBack[I] := UTexture.Texture.LoadTexture('LineBonusBack', TEXTURE_TYPE_COLORIZED, $10000 * Round(R * 255) + $100 * Round(G * 255));
   end;
+end;
+
+destructor TSingScores.Destroy;
+var
+  I: integer;
+begin
+  UTexture.Texture.UnLoadTexture(Self.Tex_SingBar_Back);
+  UTexture.Texture.UnLoadTexture(Self.Tex_SingBar_Bar);
+  UTexture.Texture.UnLoadTexture(Self.Tex_SingBar_Front);
+  for I := 0 to High(Self.Tex_SingLineBonusBack) do
+    UTexture.Texture.UnLoadTexture(Self.Tex_SingLineBonusBack[I]);
+  inherited;
 end;
 
 {**

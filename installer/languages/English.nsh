@@ -13,7 +13,7 @@ ${LangFileString} oninit_installagain "Are you sure you want to install it again
 ${LangFileString} oninit_alreadyinstalled "is already installed"
 ${LangFileString} oninit_closeWorldParty "cannot be uninstalled while its running! Do you want to close it?"
 ${LangFileString} oninit_updateWorldParty "Do you want to update the installation from:"
-${LangFileString} oninit_uninstall "Do you want to uninstall the old version? (recommended)"
+${LangFileString} install_gameruns "The game or its uninstaller cannot be replaced, one of them is probably still running. Close it and try again."
 
 ${LangFileString} update_connect "Establish internet connection and check for new version"
 ${LangFileString} button_next "Next >"

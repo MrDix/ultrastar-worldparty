@@ -53,6 +53,8 @@ type
 
   PMenu = ^TMenu;
   TMenu = class
+    private
+      OwnTextures: array of GLuint;
     protected
 
       Interactions:     array of TInteract;
@@ -80,6 +82,10 @@ type
 
       destructor Destroy; override;
       constructor Create; overload; virtual;
+
+      { Loads a texture that belongs to this screen and is deleted with it. It
+        may be copied, but not unloaded and not used by a longer living object }
+      function LoadOwnTexture(const FileName: IPath; Typ: TTextureType; Col: cardinal = 0): TTexture;
       //constructor Create(Back: string); overload; virtual; // Back is a JPG resource name for background
       //constructor Create(Back: string; W, H: integer); overload; virtual; // W and H are the number of overlaps
 
@@ -236,8 +242,21 @@ begin
 
   Background.Free;
 
+  if Length(OwnTextures) > 0 then
+    glDeleteTextures(Length(OwnTextures), @OwnTextures[0]);
+
   //Log.LogError('Unloaded Succesful: ' + ClassName);
   inherited;
+end;
+
+function TMenu.LoadOwnTexture(const FileName: IPath; Typ: TTextureType; Col: cardinal): TTexture;
+begin
+  Result := Texture.LoadTexture(FileName, Typ, Col);
+  if Result.TexNum <> 0 then
+  begin
+    SetLength(OwnTextures, Length(OwnTextures) + 1);
+    OwnTextures[High(OwnTextures)] := Result.TexNum;
+  end;
 end;
 
 constructor TMenu.Create;
@@ -574,12 +593,12 @@ begin
     TempDCol := RGBFloatToInt(ThemeCollection.Style.DColR, ThemeCollection.Style.DColG, ThemeCollection.Style.DColB);
     // give encoded color to LoadTexture()
     ButtonCollection[Num] := TButtonCollection.Create(
-      Texture.LoadTexture(Skin.GetTextureFileName(ThemeCollection.Style.Tex), TEXTURE_TYPE_COLORIZED, TempCol),
-      Texture.LoadTexture(Skin.GetTextureFileName(ThemeCollection.Style.Tex), TEXTURE_TYPE_COLORIZED, TempDCol));
+      LoadOwnTexture(Skin.GetTextureFileName(ThemeCollection.Style.Tex), TEXTURE_TYPE_COLORIZED, TempCol),
+      LoadOwnTexture(Skin.GetTextureFileName(ThemeCollection.Style.Tex), TEXTURE_TYPE_COLORIZED, TempDCol));
   end
   else
   begin
-    ButtonCollection[Num] := TButtonCollection.Create(Texture.LoadTexture(
+    ButtonCollection[Num] := TButtonCollection.Create(LoadOwnTexture(
       Skin.GetTextureFileName(ThemeCollection.Style.Tex), ThemeCollection.Style.Typ));
   end;
 
@@ -627,12 +646,12 @@ begin
   ButtonCollection[Num].FadeText := ThemeCollection.Style.FadeText;
   if (ThemeCollection.Style.Typ = TEXTURE_TYPE_COLORIZED) then
   begin
-    ButtonCollection[Num].FadeTex := Texture.LoadTexture(
+    ButtonCollection[Num].FadeTex := LoadOwnTexture(
       Skin.GetTextureFileName(ThemeCollection.Style.FadeTex), TEXTURE_TYPE_COLORIZED, TempCol)
   end
   else
   begin
-    ButtonCollection[Num].FadeTex := Texture.LoadTexture(
+    ButtonCollection[Num].FadeTex := LoadOwnTexture(
       Skin.GetTextureFileName(ThemeCollection.Style.FadeTex), ThemeCollection.Style.Typ);
   end;
   ButtonCollection[Num].FadeTexPos := ThemeCollection.Style.FadeTexPos;
@@ -687,7 +706,7 @@ begin
   // adds static
   StatNum := Length(Statics);
   SetLength(Statics, StatNum + 1);
-  Statics[StatNum] := TStatic.Create(Texture.LoadTexture(TexName, Typ, $FF00FF)); // new skin
+  Statics[StatNum] := TStatic.Create(LoadOwnTexture(TexName, Typ, $FF00FF)); // new skin
 
   // configures static
   Statics[StatNum].Texture.X := X;
@@ -735,11 +754,11 @@ begin
   if (Typ = TEXTURE_TYPE_COLORIZED) then
   begin
     // give encoded color to LoadTexture()
-    Statics[StatNum] := TStatic.Create(Texture.LoadTexture(TexName, Typ, RGBFloatToInt(ColR, ColG, ColB)));
+    Statics[StatNum] := TStatic.Create(LoadOwnTexture(TexName, Typ, RGBFloatToInt(ColR, ColG, ColB)));
   end
   else
   begin
-    Statics[StatNum] := TStatic.Create(Texture.LoadTexture(TexName, Typ, Color)); // new skin
+    Statics[StatNum] := TStatic.Create(LoadOwnTexture(TexName, Typ, Color)); // new skin
   end;
 
   // configures static
@@ -792,9 +811,9 @@ begin
   StatNum := Length(StaticsList);
   SetLength(StaticsList, StatNum + 1);
 
-  StaticsList[StatNum] := TStatic.Create(Texture.LoadTexture(TexName, Typ, RGBFloatToInt(ColR, ColG, ColB)));
-  StaticsList[StatNum].TextureSelect := Texture.LoadTexture(TexName, Typ, RGBFloatToInt(ColR, ColG, ColB));
-  StaticsList[StatNum].TextureDeselect := Texture.LoadTexture(DTexName, Typ, RGBFloatToInt(DColR, DColG, DColB));
+  StaticsList[StatNum] := TStatic.Create(LoadOwnTexture(TexName, Typ, RGBFloatToInt(ColR, ColG, ColB)));
+  StaticsList[StatNum].TextureSelect := LoadOwnTexture(TexName, Typ, RGBFloatToInt(ColR, ColG, ColB));
+  StaticsList[StatNum].TextureDeselect := LoadOwnTexture(DTexName, Typ, RGBFloatToInt(DColR, DColG, DColB));
 
   // configures static
   StaticsList[StatNum].Texture.X := X;
@@ -898,13 +917,13 @@ begin
   Button[Result].FadeText := ThemeButton.FadeText;
   if (ThemeButton.Typ = TEXTURE_TYPE_COLORIZED) then
   begin
-    Button[Result].FadeTex := Texture.LoadTexture(
+    Button[Result].FadeTex := LoadOwnTexture(
       Skin.GetTextureFileName(ThemeButton.FadeTex), TEXTURE_TYPE_COLORIZED,
       RGBFloatToInt(ThemeButton.ColR, ThemeButton.ColG, ThemeButton.ColB));
   end
   else
   begin
-    Button[Result].FadeTex := Texture.LoadTexture(
+    Button[Result].FadeTex := LoadOwnTexture(
       Skin.GetTextureFileName(ThemeButton.FadeTex), ThemeButton.Typ);
   end;
 
@@ -957,12 +976,12 @@ begin
   if (Typ = TEXTURE_TYPE_COLORIZED) then
   begin
     // give encoded color to LoadTexture()
-    Button[Result] := TButton.Create(Texture.LoadTexture(TexName, Typ, RGBFloatToInt(ColR, ColG, ColB)),
-                                     Texture.LoadTexture(TexName, Typ, RGBFloatToInt(DColR, DColG, DColB)));
+    Button[Result] := TButton.Create(LoadOwnTexture(TexName, Typ, RGBFloatToInt(ColR, ColG, ColB)),
+                                     LoadOwnTexture(TexName, Typ, RGBFloatToInt(DColR, DColG, DColB)));
   end
   else
   begin
-    Button[Result] := TButton.Create(Texture.LoadTexture(TexName, Typ));
+    Button[Result] := TButton.Create(LoadOwnTexture(TexName, Typ));
   end;
 
   // configures button
@@ -1473,13 +1492,13 @@ begin
   if (Typ = TEXTURE_TYPE_COLORIZED) then
   begin
     SelectsS[S].Colorized := true;
-    SelectsS[S].Texture := Texture.LoadTexture(TexName, Typ, RGBFloatToInt(ColR, ColG, ColB));
-    SelectsS[S].DeselectTexture := Texture.LoadTexture(TexName, Typ, RGBFloatToInt(DColR, DColG, DColB));
+    SelectsS[S].Texture := LoadOwnTexture(TexName, Typ, RGBFloatToInt(ColR, ColG, ColB));
+    SelectsS[S].DeselectTexture := LoadOwnTexture(TexName, Typ, RGBFloatToInt(DColR, DColG, DColB));
   end
   else
   begin
     SelectsS[S].Colorized := false;
-    SelectsS[S].Texture := Texture.LoadTexture(TexName, Typ);
+    SelectsS[S].Texture := LoadOwnTexture(TexName, Typ);
 
     SelectsS[S].ColR := ColR;
     SelectsS[S].ColG := ColG;
@@ -1501,13 +1520,13 @@ begin
   if (SBGTyp = TEXTURE_TYPE_COLORIZED) then
   begin
     SelectsS[S].ColorizedSBG := true;
-    SelectsS[S].TextureSBG := Texture.LoadTexture(SBGName, SBGTyp, RGBFloatToInt(SBGColR, SBGColG, SBGColB));
-    SelectsS[S].DeselectTextureSBG := Texture.LoadTexture(SBGName, SBGTyp, RGBFloatToInt(SBGDColR, SBGDColG, SBGDColB));
+    SelectsS[S].TextureSBG := LoadOwnTexture(SBGName, SBGTyp, RGBFloatToInt(SBGColR, SBGColG, SBGColB));
+    SelectsS[S].DeselectTextureSBG := LoadOwnTexture(SBGName, SBGTyp, RGBFloatToInt(SBGDColR, SBGDColG, SBGDColB));
   end
   else
   begin
     SelectsS[S].ColorizedSBG := false;
-    SelectsS[S].TextureSBG := Texture.LoadTexture(SBGName, SBGTyp);
+    SelectsS[S].TextureSBG := LoadOwnTexture(SBGName, SBGTyp);
 
     SelectsS[S].SBGColR := SBGColR;
     SelectsS[S].SBGColG := SBGColG;

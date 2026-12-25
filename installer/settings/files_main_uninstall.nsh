@@ -13,8 +13,12 @@
  RMDir /r "$INSTDIR\sounds"
  RMDir /r "$INSTDIR\webs"
  RMDir /r "$INSTDIR\soundfonts"
- RMDir /r "$INSTDIR\avatars"
  RMDir /r "$INSTDIR\licenses"
+
+; Own pictures of the players stay
+ !insertmacro RemoveOldAvatars "un."
+ Delete "$INSTDIR\avatars\Readme.txt"
+ RMDir "$INSTDIR\avatars"
 
 ; Delete remaining files
  Delete "$INSTDIR\${exe}.exe"
@@ -61,6 +65,9 @@
  Call un.DeleteIfEmpty
 
  StrCpy $0 "$APPDATA\WorldParty\playlists"
+ Call un.DeleteIfEmpty
+
+ StrCpy $0 "$APPDATA\WorldParty\avatars"
  Call un.DeleteIfEmpty
 
  StrCpy $0 "$APPDATA\WorldParty"

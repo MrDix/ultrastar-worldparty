@@ -54,6 +54,7 @@ microphones; it can be changed later in *Privacy & Security → Microphone*.
 | | Windows | Linux | macOS |
 |---|---|---|---|
 | Settings, scores, screenshots, playlists | `%APPDATA%\WorldParty` | `~/.ultrastar-worldparty` | `~/Library/Application Support/UltraStar WorldParty` |
+| Own pictures of the players | `avatars` in the folder above | `avatars` in the folder above | `avatars` in the folder above |
 | Songs (more folders can be added) | `songs` in the folder above | `songs` in the folder above | `songs` in the folder above and `~/Music/UltraStar WorldParty` |
 | Log files | next to the settings | `logs` in the folder above | `~/Library/Logs/UltraStar WorldParty` |
 
@@ -63,7 +64,7 @@ everything is in this folder instead.
 
 To take over the settings and scores of an older folder, start the package
 once, close the game and copy `config.ini`, `Ultrastar.db` and the folders
-`playlists`, `covers`, `screenshots` and `feedback` (if present) from the old
+`playlists`, `covers`, `screenshots`, `avatars` and `feedback` (if present) from the old
 folder to the one in the table. They replace the files there, so keep a copy
 of that folder if it already holds scores, and keep the old folder until the
 new version shows the scores. Do not copy the songs: leave them where they are
@@ -82,6 +83,47 @@ time.
 There was no package for macOS before; if you built the game there yourself,
 the old folder is `~/Library/Application Support/UltraStarDeluxe1.3`, which
 another karaoke game may use, too.
+
+### Players, colors and pictures
+
+Every player has a color. The notes, the frame and the player logo have this
+color while singing and in the scores, so everybody sees at once which line is
+theirs. With colored microphones, use the same colors in the game:
+
+1. In the options for microphones, assign every microphone to a player number.
+2. In the profiles, select this player and choose the color of the microphone.
+   Two players cannot have the same color.
+
+A player can have an own picture instead of the logo. Put JPG or PNG files
+into the folder `avatars` (see the table above) and start the game again. The
+pictures then appear in the profile, after the player logo, which is always
+the first choice:
+
+- Left and right (or the mouse wheel, or a click) select the logo or a
+  picture. The key R picks one of your pictures at random.
+- Any size works. The game shows the square in the middle of the picture, with
+  a frame in the color of the player while singing and in the scores.
+- A picture that gets another name, or that is replaced by another one with the
+  same name in the same folder, stays selected. A player whose picture is
+  missing gets the logo, and the picture again when the file is back. Only the
+  selection of another picture in the profile changes that (to keep the logo
+  for good, select a picture and then the logo).
+- Do not use one `config.ini` for this and an older version by turns. The older
+  one does not know the names and folders of the pictures and does not update
+  them.
+- Files that are damaged, larger than 64 MB or have more than 64 megapixels
+  are skipped, see the log file.
+
+Pictures in the folder `avatars` of the game, where older versions looked for
+them, still work. The player pictures that came with older versions are not
+shown any more, and the installer for Windows removes them. To update on Windows,
+install the new version over the old one: the uninstaller of version 24.09 and
+older removes the whole folder, own pictures included. The installer replaces
+this uninstaller first. If that is not possible, it stops without changing
+the old version.
+
+In party mode, all singers have the logo in the color of their team, in a
+tournament in the color of their side.
 
 ### Webcam
 

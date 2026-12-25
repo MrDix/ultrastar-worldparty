@@ -3269,7 +3269,7 @@ begin
     begin
       Result.R := 215/255;
       Result.G := 0/255;
-      Result.B := 111;
+      Result.B := 111/255;
     end;
     6: //orange
     begin

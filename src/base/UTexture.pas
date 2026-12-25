@@ -100,13 +100,20 @@ type
   end;
 
   TTextureUnit = class
+    private
+      { creates the texture from the part of the surface with the given size and
+        frees the surface }
+      function SurfaceToTexture(TexSurface: PSDL_Surface; Typ: TTextureType; const Identifier: IPath;
+        oldWidth, oldHeight: integer): TTexture;
     public
       Limit: integer;
 
       function LoadTexture(const Identifier: UTF8String; Typ: TTextureType = TEXTURE_TYPE_PLAIN; Col: LongWord = 0): TTexture; overload;
       function LoadTexture(const Identifier: IPath; Typ: TTextureType = TEXTURE_TYPE_PLAIN; Col: LongWord = 0): TTexture; overload;
       procedure UnLoadTexture(var Texture: TTexture);
-      function CreateTexture(Data: PChar; const Name: IPath; Width, Height: word; BitsPerPixel: byte): TTexture;
+      function CreateTexture(Data: PChar; const Name: IPath; Width, Height: word; BitsPerPixel: byte): TTexture; overload;
+      { copies the pixels of a surface with alpha channel }
+      function CreateTexture(Surface: PSDL_Surface; const Name: IPath): TTexture; overload;
       constructor Create;
   end;
 
@@ -154,8 +161,6 @@ function TTextureUnit.LoadTexture(const Identifier: IPath; Typ: TTextureType; Co
 var
   TexSurface: PSDL_Surface;
   newWidth, newHeight: integer;
-  oldWidth, oldHeight: integer;
-  ActTex: GLuint;
 begin
   // zero texture data
   FillChar(Result, SizeOf(Result), 0);
@@ -192,15 +197,32 @@ begin
   if (Typ = TEXTURE_TYPE_COLORIZED) then
     ColorizeImage(TexSurface, Col);
 
-  // save actual dimensions of our texture
-  oldWidth  := newWidth;
-  oldHeight := newHeight;
+  Result := Self.SurfaceToTexture(TexSurface, Typ, Identifier, newWidth, newHeight);
+end;
+
+function TTextureUnit.CreateTexture(Surface: PSDL_Surface; const Name: IPath): TTexture;
+var
+  Copy: PSDL_Surface;
+begin
+  FillChar(Result, SizeOf(Result), 0);
+  Copy := CopyImage(Surface);
+  if Assigned(Copy) then
+    Result := Self.SurfaceToTexture(Copy, TEXTURE_TYPE_TRANSPARENT, Name, Copy.W, Copy.H);
+end;
+
+function TTextureUnit.SurfaceToTexture(TexSurface: PSDL_Surface; Typ: TTextureType; const Identifier: IPath;
+  oldWidth, oldHeight: integer): TTexture;
+var
+  newWidth, newHeight: integer;
+  ActTex: GLuint;
+begin
+  FillChar(Result, SizeOf(Result), 0);
 
   {if (SupportsNPOT = false) then
   begin}
   // make texture dimensions be powers of 2
-  newWidth  := Round(Power(2, Ceil(Log2(newWidth))));
-  newHeight := Round(Power(2, Ceil(Log2(newHeight))));
+  newWidth  := Round(Power(2, Ceil(Log2(oldWidth))));
+  newHeight := Round(Power(2, Ceil(Log2(oldHeight))));
   if (newHeight <> oldHeight) or (newWidth <> oldWidth) then
     FitImage(TexSurface, newWidth, newHeight);
   {end;}

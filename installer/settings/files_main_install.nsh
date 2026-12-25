@@ -10,7 +10,7 @@ RMDir /r "$INSTDIR\Skins"
 RMDir /r "$INSTDIR\Plugins"
 RMDir /r "$INSTDIR\Languages"
 RMDir /r "$INSTDIR\Webs"
-RMDir /r "$INSTDIR\Avatars"
+!insertmacro RemoveOldAvatars ""
 
 ; Create Directories:
 
@@ -55,8 +55,13 @@ File /r /x .svn /x .gitignore ..\game\licenses
 
 File ..\game\*.dll
 File ..\game\Readme.txt
+ClearErrors
 File ..\game\WorldParty.exe
 File ..\game\WorldPartyDebug.exe
+${If} ${Errors} ; not replaced: do not register the new version
+  SetErrorLevel 2
+  Abort "$(install_gameruns)"
+${EndIf}
 
 ; Covers dir:
 

@@ -26,17 +26,21 @@
 
 !addPluginDir "${path_plugins}\"
 
+; Has to come before the includes: old_avatars.nsh has functions that use a
+; plugin, and the compressor cannot be changed once data is packed.
+SetCompress force
+SetCompressor /FINAL /SOLID lzma
+SetCompressorDictSize 64
+SetDatablockOptimize On
+
 !include "${path_settings}\variables.nsh"
 !include "${path_settings}\functions.nsh"
+!include "${path_settings}\old_avatars.nsh"
 
 ; ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~
 ; Export Settings
 ; ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~
 
-SetCompress force
-SetCompressor /FINAL /SOLID lzma
-SetCompressorDictSize 64
-SetDatablockOptimize On
 
 
 CRCCheck on
@@ -372,10 +376,56 @@ FunctionEnd
 ;-----------------
 ; MAIN COMPONENTS 
 ;-----------------
+
+; Windows does not allow to write to the file of a program that is running. Then
+; the installer stops before anything is changed.
+!macro StopIfRunning File
+retry_${File}:
+	${If} ${FileExists} "$INSTDIR\${File}.exe"
+		ClearErrors
+		FileOpen $R0 "$INSTDIR\${File}.exe" a ; does not change the file
+		${If} ${Errors}
+			MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(install_gameruns)" \
+				/SD IDCANCEL IDRETRY retry_${File}
+			SetErrorLevel 2
+			Abort "$(install_gameruns)"
+		${EndIf}
+		FileClose $R0
+	${EndIf}
+!macroend
+
 Section Install
 
 	SectionIn RO
+	!insertmacro StopIfRunning ${exe}
+	!insertmacro StopIfRunning ${exe_debug}
+	!insertmacro StopIfRunning ${exeuninstall}
+
 	SetOutPath $INSTDIR
+
+	; The uninstaller comes first: that of an old version must not stay when the
+	; new one is registered, it removes own pictures of the players. The old file
+	; is replaced in one step by a complete new one, or nothing is changed.
+	ClearErrors
+	WriteUninstaller "$INSTDIR\${exeuninstall}.new.exe"
+	StrCpy $R0 0
+	${IfNot} ${Errors}
+		${For} $R1 1 10 ; a virus scanner may have just opened one of the files
+			; 1: MOVEFILE_REPLACE_EXISTING
+			System::Call 'kernel32::MoveFileEx(t "$INSTDIR\${exeuninstall}.new.exe", t "$INSTDIR\${exeuninstall}.exe", i 1) i.R0'
+			${If} $R0 <> 0
+				${Break}
+			${EndIf}
+			Sleep 500
+		${Next}
+	${EndIf}
+	${If} $R0 = 0
+		Delete "$INSTDIR\${exeuninstall}.new.exe"
+		MessageBox MB_OK|MB_ICONEXCLAMATION "$(install_gameruns)" /SD IDOK
+		SetErrorLevel 2
+		Abort "$(install_gameruns)"
+	${EndIf}
+
 	SetOverwrite try
 
 	Call DetermineUserDataDir
@@ -403,9 +453,7 @@ Section Install
 	; Vista Game Explorer:
 	; (removed due to incompatibility with Windows 7, needs rewrite)
 
-	; Create Uninstaller:
-
-	WriteUninstaller "$INSTDIR\${exeuninstall}.exe"
+	; Register the new version:
 
 	WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}" "DisplayName" "${name}"
 	WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}" "DisplayIcon" "$INSTDIR\${exe}.exe"
@@ -469,6 +517,8 @@ SectionEnd
 ; Main
 ; ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~
 
+; /SD is the answer in silent mode (/S), where no window may wait for input:
+; install over an existing version, never close a running game.
 Function .onInit
 
 	System::Call 'kernel32::CreateMutexA(i 0, i 0, t "${exe} Installer.exe") ?e'
@@ -476,7 +526,7 @@ Function .onInit
 	Pop $R0
 
 	StrCmp $R0 0 +3
-	MessageBox MB_OK|MB_ICONEXCLAMATION $(oninit_running)
+	MessageBox MB_OK|MB_ICONEXCLAMATION $(oninit_running) /SD IDOK
 	Abort
 
 	ReadRegStr $R0 "${PRODUCT_UNINST_ROOT_KEY}" "${PRODUCT_UNINST_KEY}" 'DisplayVersion'
@@ -484,6 +534,7 @@ Function .onInit
 	${If} "$R0" == "${PRODUCT_VERSION}"
 		MessageBox MB_YESNO|MB_ICONEXCLAMATION \
 			"${name} $R0 $(oninit_alreadyinstalled). $\n$\n $(oninit_installagain)" \
+			/SD IDYES \
 			IDYES continue
 		Abort
 	${EndIf}
@@ -498,19 +549,21 @@ Function .onInit
 	${If} "$R0" != "${PRODUCT_VERSION}"
 		MessageBox MB_YESNO|MB_ICONEXCLAMATION \
 			"${name} $R0 $(oninit_alreadyinstalled). $\n$\n $(oninit_updateWorldParty) $R0$R1 -> ${version} (${FullVersion})" \
+			/SD IDYES \
 			IDYES continue
 			Abort
 	${EndIf}
 
 
 continue:
-	ReadRegStr $R2 "${PRODUCT_UNINST_ROOT_KEY}" "${PRODUCT_UNINST_KEY}" 'UninstallString'
-	MessageBox MB_YESNO|MB_ICONEXCLAMATION "$(oninit_uninstall)" IDNO done
-	ExecWait '"$R2" _?=$INSTDIR'
+	; The new version is installed over the old one. The uninstaller of the old
+	; version is never started: up to version 24.09 it removes the whole folder
+	; avatars with the own pictures of the players.
 
 done:
 
 ;--------- Splash image
+${Unless} ${Silent}
   InitPluginsDir
   File "/oname=${path_images}\logo.bmp" "${path_images}\logo.bmp"
 
@@ -518,6 +571,7 @@ done:
 
   Pop $0 ; $0 has '1' if the user closed the splash screen early,
          ; '0' if everything closed normally, and '-1' if some error occurred.
+${EndUnless}
 ;-----------------------
 
 	!insertmacro MUI_LANGDLL_DISPLAY
@@ -533,7 +587,7 @@ Function un.onInit
 
 	${nsProcess::FindProcess} "${exe}.exe" $R0
 	StrCmp $R0 0 0 +2
-	MessageBox MB_YESNO|MB_ICONEXCLAMATION '$(oninit_closeWorldParty)' IDYES closeit IDNO end
+	MessageBox MB_YESNO|MB_ICONEXCLAMATION '$(oninit_closeWorldParty)' /SD IDNO IDYES closeit IDNO end
 
 closeit:
 	${nsProcess::KillProcess} "${exe}.exe" $R0
@@ -541,7 +595,7 @@ closeit:
 
 	${nsProcess::FindProcess} "${exe}.exe" $R0
 	StrCmp $R0 0 0 +2
-	MessageBox MB_YESNO|MB_ICONEXCLAMATION '$(oninit_closeWorldParty)' IDYES closeWorldParty IDNO end
+	MessageBox MB_YESNO|MB_ICONEXCLAMATION '$(oninit_closeWorldParty)' /SD IDNO IDYES closeWorldParty IDNO end
 
 closeWorldParty:
 	${nsProcess::KillProcess} "${exe}.exe" $R0

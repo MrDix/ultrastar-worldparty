@@ -13,7 +13,7 @@ ${LangFileString} oninit_installagain "¿Seguro que quieres reinstalarlo?"
 ${LangFileString} oninit_alreadyinstalled "Ya esta instalado"
 ${LangFileString} oninit_closeWorldParty "No puedo desinstalar ultrastar mientras esta funcionando, ¿quieres cerrarlo?"
 ${LangFileString} oninit_updateWorldParty "¿Quieres actualizar la instalación desde...?"
-${LangFileString} oninit_uninstall "¿Quieres desinstalar la antigua versión? (recomendado)"
+${LangFileString} install_gameruns "No se puede reemplazar el juego o su desinstalador, probablemente uno de ellos todavía se está ejecutando. Ciérralo e inténtalo de nuevo."
 
 ${LangFileString} update_connect "Estableciendo conexión a internet para comprobar una nueva versión"
 ${LangFileString} button_next "Siguiente"

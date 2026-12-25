@@ -166,10 +166,10 @@ begin
 
     for J := 0 to CountPlayer[I] do
       Party.AddPlayer(I, Button[I * 5 + 1 + J].Text[0].Text);
-
-    // no avatar on Party
-    UAvatars.GetAvatarsList().LoadConfig(true);
   end;
+
+  // no avatar on Party, the logo in the color of the team
+  UAvatars.GetAvatarsList().LoadConfig(true);
 
 
   // MOD Colors

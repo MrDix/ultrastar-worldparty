@@ -151,7 +151,7 @@ begin
     DecoColor[0].B := B;
 
     //Load Texture
-    Tex := Texture.LoadTexture(
+    Tex := LoadOwnTexture(
       Skin.GetTextureFileName(Theme.PartyScore.DecoTextures.FirstTexture),
       Theme.PartyScore.DecoTextures.FirstTyp, Color);
     DecoTex[0] := Tex.TexNum;
@@ -164,7 +164,7 @@ begin
     DecoColor[1].B := B;
 
     //Load Second Texture
-    Tex := Texture.LoadTexture(
+    Tex := LoadOwnTexture(
       Skin.GetTextureFileName(Theme.PartyScore.DecoTextures.SecondTexture),
       Theme.PartyScore.DecoTextures.SecondTyp, Color);
     DecoTex[1] := Tex.TexNum;
@@ -177,7 +177,7 @@ begin
     DecoColor[2].B := B;
 
     //Load Third Texture
-    Tex := Texture.LoadTexture(
+    Tex := LoadOwnTexture(
       Skin.GetTextureFileName(Theme.PartyScore.DecoTextures.ThirdTexture),
       Theme.PartyScore.DecoTextures.ThirdTyp, Color);
     DecoTex[2] := Tex.TexNum;

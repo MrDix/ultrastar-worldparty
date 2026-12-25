@@ -36,6 +36,7 @@ uses
   {$ENDIF}
   Classes,
   ctypes,
+  IniFiles,
   Math,
   SDL2,
   SysUtils,
@@ -43,9 +44,11 @@ uses
   opencv_highgui,
   opencv_imgproc,
   opencv_types,
+  UAvatarFiles,
   UCommandLine,
   UCommon,
   UFilesystem,
+  UImage,
   UIni,
   ULog,
   UMusic,
@@ -478,6 +481,376 @@ begin
   {$ENDIF}
 end;
 
+{ a picture with vertical stripes of the given colors }
+procedure WritePicture(const Name: string; Width, Height: integer; const Colors: array of cardinal);
+var
+  Image: PSDL_Surface;
+  Part: TSDL_Rect;
+  I: integer;
+begin
+  ForceDirectories(ExtractFilePath(TestDir + Name));
+  Image := SDL_CreateRGBSurface(0, Width, Height, 24, $0000FF, $00FF00, $FF0000, 0);
+  for I := 0 to High(Colors) do
+  begin
+    Part.x := Width * I div Length(Colors);
+    Part.y := 0;
+    Part.w := Width * (I + 1) div Length(Colors) - Part.x;
+    Part.h := Height;
+    SDL_FillRect(Image, @Part, SDL_MapRGB(Image^.format,
+      Colors[I] shr 16, (Colors[I] shr 8) and $FF, Colors[I] and $FF));
+  end;
+  Check(WriteJPGImage(Path(TestDir + Name), Image, 95), 'the picture ' + Name + ' is written');
+  SDL_FreeSurface(Image);
+end;
+
+function ReadFile(const Name: string): string;
+var
+  Stream: TFileStream;
+begin
+  Result := '';
+  Stream := TFileStream.Create(TestDir + Name, fmOpenRead);
+  try
+    SetLength(Result, Stream.Size);
+    Stream.ReadBuffer(Result[1], Length(Result));
+  finally
+    Stream.Free;
+  end;
+end;
+
+{ JPEG has no exact colors }
+function HasColor(Image: PSDL_Surface; X, Y: integer; Color: cardinal): boolean;
+var
+  Pixel: PByte;
+begin
+  Pixel := PByte(Image^.pixels) + Y * Image^.pitch + X * 4;
+  Result := (Abs(Pixel[0] - integer(Color shr 16)) < 24) and
+            (Abs(Pixel[1] - integer((Color shr 8) and $FF)) < 24) and
+            (Abs(Pixel[2] - integer(Color and $FF)) < 24) and (Pixel[3] = 255);
+end;
+
+procedure TestAvatarFiles;
+const
+  RED = $E00000;
+  GREEN = $00C000;
+  BLUE = $0000E0;
+  // orientation 6: has to be turned by 90 degrees clockwise
+  EXIF = #$FF#$E1#0#34'Exif'#0#0'MM'#0'*'#0#0#0#8#0#1#1#$12#0#3#0#0#0#1#0#6#0#0#0#0#0#0;
+  // size of a PNG file
+  HUGE_PNG = #$89'PNG'#13#10#26#10#0#0#0#13'IHDR'#0#1#0#0#0#1#0#0#8#2#0#0#0;
+  SMALL_PNG = #$89'PNG'#13#10#26#10#0#0#0#13'IHDR'#0#0#0#8#0#0#0#8#8#2#0#0#0;
+var
+  Files: TAvatarFiles;
+  Image, Framed: PSDL_Surface;
+  Picture, Replaced: string;
+  I, Entries, Target, Count, Number: integer;
+  Good: boolean;
+  Seen: array[1..3] of boolean;
+  Saved, Kept, Chosen, Moved: TAvatarFile;
+
+  { what a profile save without choosing a picture would write }
+  function IsKept(): boolean;
+  var
+    Number: integer;
+    Shown: TAvatarFile;
+  begin
+    Number := FindAvatar(Files, Saved.Name, Saved.MD5, Saved.Shared);
+    Shown := Default(TAvatarFile);
+    if Number > 0 then
+      Shown := Files[Number - 1];
+    Kept := AvatarToSave(Saved, Shown, false);
+    Result := (Kept.Name = Saved.Name) and (Kept.MD5 = Saved.MD5) and (Kept.Shared = Saved.Shared);
+  end;
+
+  function IsShown(Number: integer): boolean;
+  begin
+    Result := FindAvatar(Files, Saved.Name, Saved.MD5, Saved.Shared) = Number;
+  end;
+
+  function Find(): TAvatarFiles;
+  begin
+    Result := FindAvatarFiles([Path(TestDir + 'User'), Path(TestDir + 'Game')]);
+  end;
+
+begin
+  // no own pictures: always the logo
+  Files := FindAvatarFiles([Path(TestDir + 'missing'), PATH_NONE]);
+  Check(Length(Files) = 0, 'avatars: missing folders are no error');
+  Check(FindAvatar(Files, '', '') = 0, 'avatars: the logo is the default');
+  Check(FindAvatar(Files, 'a.jpg', '0123') = 0, 'avatars: the logo replaces a missing picture');
+  Check(RandomAvatar(0, 0) = 0, 'avatars: no random picture without pictures');
+
+  WritePicture('User/b.jpg', 300, 100, [RED, GREEN, BLUE]);
+  Files := Find();
+  Check(Length(Files) = 1, 'avatars: one picture is found');
+  Check(FindAvatar(Files, '', '') = 0, 'avatars: a picture is never assigned automatically');
+  Check((RandomAvatar(1, 0) = 1) and (RandomAvatar(1, 1) = 1), 'avatars: the only picture is the random one');
+
+  WritePicture('User/A'#$C3#$A4'.JPG', 100, 100, [BLUE]);
+  WritePicture('Game/c.jpeg', 100, 100, [GREEN]);
+  // the same file in both folders, and another picture with the same name
+  WriteFile('Game/b.jpg', ReadFile('User/b.jpg'));
+  WriteFile('User/text.jpg', 'no picture');
+  WriteFile('User/empty.png', '');
+  WriteFile('User/huge.png', HUGE_PNG);
+  WriteFile('User/notes.txt', 'x');
+  ForceDirectories(TestDir + 'User/folder.jpg');
+  Files := Find();
+  Check(Length(Files) = 3, 'avatars: only usable pictures are found, each one once');
+  if Length(Files) <> 3 then
+    Exit;
+  CheckEquals('A'#$C3#$A4'.JPG', Files[0].Name, 'avatars: sorted by name, extension in any case');
+  CheckEquals('b.jpg', Files[1].Name, 'avatars: second picture');
+  CheckEquals('c.jpeg', Files[2].Name, 'avatars: the folder of the game comes last');
+  Check(Length(FindAvatarFiles([Path(TestDir + 'User'), Path(TestDir + 'User/')])) = 2,
+        'avatars: the same folder is read once');
+
+  // the saved picture
+  Check(FindAvatar(Files, '', '') = 0, 'avatars: the logo stays the logo');
+  Check(FindAvatar(Files, 'b.jpg', Files[1].MD5) = 2, 'avatars: a picture is found');
+  Check(FindAvatar(Files, '', Files[1].MD5) = 2, 'avatars: also with the settings of an older version');
+  Check(FindAvatar(Files, 'old.jpg', Files[1].MD5) = 2, 'avatars: also with another name');
+  Check(FindAvatar(Files, 'b.jpg', '0123') = 2, 'avatars: also with another content');
+  Check(FindAvatar(Files, 'B.JPG', '0123') = 2, 'avatars: also with another case');
+  Check(FindAvatar(Files, 'gone.jpg', '0123') = 0, 'avatars: the logo replaces a deleted picture');
+  WritePicture('Game/b.jpg', 100, 100, [RED]);
+  Files := Find();
+  Check((Length(Files) = 4) and (FindAvatar(Files, 'b.jpg', Files[2].MD5) = 3),
+        'avatars: two pictures with the same name');
+  Check(not Files[1].Shared and Files[2].Shared, 'avatars: the folder of the picture is known');
+  Check((FindAvatar(Files, 'b.jpg', '0123') = 2) and (FindAvatar(Files, 'b.jpg', '0123', true) = 3) and
+        (FindAvatar(Files, 'c.jpeg', '0123') = 0) and (FindAvatar(Files, 'C.jpeg', '0123', true) = 4) and
+        (FindAvatar(Files, 'A'#$C3#$A4'.JPG', '0123', true) = 0),
+        'avatars: only a picture in the same folder replaces another one');
+  // the saved picture of the game was renamed, another one of the user has its old name
+  Replaced := Files[2].MD5;
+  WriteFile('Game/renamed.jpg', ReadFile('Game/b.jpg'));
+  DeleteFile(TestDir + 'Game/b.jpg');
+  Files := Find();
+  Check((Length(Files) = 4) and (FindAvatar(Files, 'b.jpg', Replaced, true) = 4),
+        'avatars: the same picture with another name comes before another one with the same name');
+
+  // The player has chosen the picture of the game. Later the user gets the same
+  // file, then both change, or the picture of the game is missing for a while
+  WritePicture('Game/both.jpg', 100, 100, [GREEN, RED]);
+  Files := Find();
+  Saved := Files[2];
+  Chosen := Saved;
+  Check((Saved.Name = 'both.jpg') and Saved.Shared and not Saved.AlsoShared and IsShown(3),
+        'avatars: a picture of the game is chosen');
+  Picture := ReadFile('Game/both.jpg');
+  WriteFile('User/both.jpg', Picture);
+  Files := Find();
+  Check((Length(Files) = 5) and (Files[2].Name = 'both.jpg') and not Files[2].Shared and Files[2].AlsoShared and
+        IsShown(3) and IsKept(), 'avatars: the same file of the user is shown once and changes nothing');
+  Kept := AvatarToSave(Saved, Files[2], true);
+  Check(Kept.Shared, 'avatars: also if the player selects the same picture again');
+  Kept := AvatarToSave(Files[2], Files[2], true);
+  Check(not Kept.Shared, 'avatars: the same for the one of the user');
+  WritePicture('User/both.jpg', 100, 100, [RED]);
+  WritePicture('Game/both.jpg', 100, 100, [BLUE, RED]);
+  Files := Find();
+  Check((Length(Files) = 6) and IsShown(4) and Files[3].Shared and
+        (Files[3].Name = 'both.jpg') and IsKept(), 'avatars: then both change, the one of the game is used');
+  WriteFile('User/both.jpg', ReadFile('Game/both.jpg'));
+  Files := Find();
+  Check((Length(Files) = 5) and IsShown(3) and IsKept(), 'avatars: both change to the same picture');
+  // the picture is moved to the other folder, then renamed, then replaced
+  Moved := Saved;
+  DeleteFile(TestDir + 'Game/both.jpg');
+  WriteFile('User/both.jpg', Picture);
+  Files := Find();
+  Number := FindAvatar(Files, Moved.Name, Moved.MD5, Moved.Shared);
+  Moved := AvatarToSave(Moved, Files[Number - 1], false);
+  Check((Moved.Name = 'both.jpg') and not Moved.Shared and (Moved.MD5 = Saved.MD5),
+        'avatars: the folder of a moved picture is saved');
+  WriteFile('User/new.jpg', Picture);
+  DeleteFile(TestDir + 'User/both.jpg');
+  Files := Find();
+  Number := FindAvatar(Files, Moved.Name, Moved.MD5, Moved.Shared);
+  Moved := AvatarToSave(Moved, Files[Number - 1], false);
+  Check((Moved.Name = 'new.jpg') and (Moved.MD5 = Saved.MD5), 'avatars: the name of a renamed picture is saved');
+  WritePicture('User/new.jpg', 100, 100, [RED, BLUE]);
+  Files := Find();
+  Number := FindAvatar(Files, Moved.Name, Moved.MD5, Moved.Shared);
+  Check((Number > 0) and (Files[Number - 1].Name = 'new.jpg'), 'avatars: so it can be replaced after that');
+  Kept := AvatarToSave(Moved, Files[Number - 1], false);
+  Check((Kept.Name = 'new.jpg') and (Kept.MD5 = Moved.MD5), 'avatars: another content is not saved as the choice');
+  DeleteFile(TestDir + 'User/new.jpg');
+  Files := Find();
+  Check(FindAvatar(Files, Moved.Name, Moved.MD5, Moved.Shared) = 0, 'avatars: the renamed picture is missing');
+  Kept := AvatarToSave(Moved, Default(TAvatarFile), false);
+  Check((Kept.Name = 'new.jpg') and (Kept.MD5 = Moved.MD5), 'avatars: then it stays the choice');
+
+  // an older version has saved only the MD5
+  Kept := Default(TAvatarFile);
+  Kept.MD5 := Saved.MD5;
+  Saved := Kept;
+  Check(IsShown(0) and IsKept() and (Kept.MD5 <> ''), 'avatars: a missing choice of an older version is kept');
+  WriteFile('Game/old.jpg', Picture);
+  Files := Find();
+  Number := FindAvatar(Files, '', Saved.MD5);
+  Check(Number > 0, 'avatars: the choice of an older version is found');
+  Kept := AvatarToSave(Saved, Files[Number - 1], false);
+  Check((Kept.Name = 'old.jpg') and Kept.Shared and (Kept.MD5 = Saved.MD5),
+        'avatars: it gets the name and the folder with the next save');
+  WritePicture('Game/old.jpg', 100, 100, [BLUE]);
+  Files := Find();
+  Number := FindAvatar(Files, Kept.Name, Kept.MD5, Kept.Shared);
+  Check((Number > 0) and (Files[Number - 1].Name = 'old.jpg'), 'avatars: so the picture can be replaced');
+  Saved := Default(TAvatarFile);
+  Kept := AvatarToSave(Saved, Saved, false);
+  Check((Kept.Name = '') and (Kept.MD5 = ''), 'avatars: the logo stays the logo');
+  DeleteFile(TestDir + 'Game/old.jpg');
+  Files := Find();
+  Saved := Chosen;
+  DeleteFile(TestDir + 'Game/both.jpg');
+  WritePicture('User/both.jpg', 100, 100, [RED]);
+  Files := Find();
+  Check((Length(Files) = 5) and IsShown(0) and IsKept(),
+        'avatars: another picture with the same name in the other folder is not used');
+  Kept := AvatarToSave(Saved, Default(TAvatarFile), true);
+  Check((Kept.Name = '') and (Kept.MD5 = '') and not Kept.Shared, 'avatars: but the logo can be chosen');
+  Kept := AvatarToSave(Saved, Files[2], true);
+  Check((Kept.MD5 = Files[2].MD5) and not Kept.Shared, 'avatars: or the other picture');
+  WriteFile('Game/both.jpg', Picture);
+  Files := Find();
+  Check((Length(Files) = 6) and IsShown(4) and (Files[3].MD5 = Saved.MD5), 'avatars: the picture is back with its file');
+  DeleteFile(TestDir + 'Game/both.jpg');
+  DeleteFile(TestDir + 'User/both.jpg');
+  // one folder for both: the saved folder does not matter
+  Files := FindAvatarFiles([Path(TestDir + 'User'), Path(TestDir + 'User')]);
+  Check((FindAvatar(Files, 'b.jpg', '0123', true) = 2) and (FindAvatar(Files, 'b.jpg', '0123') = 2),
+        'avatars: portable, a replaced picture is found');
+
+  FillChar(Seen, SizeOf(Seen), 0);
+  Good := true;
+  for I := 1 to 500 do
+  begin
+    Target := RandomAvatar(3, 2);
+    Good := Good and (Target in [1, 3]);
+    if Target in [1, 3] then
+      Seen[Target] := true;
+  end;
+  Check(Good and Seen[1] and Seen[3], 'avatars: the random picture is another picture, never the logo');
+
+  // carousel: with any number of entries, the selected one is alone in front
+  Good := true;
+  for Entries := 1 to 60 do
+    for Target := 0 to Entries - 1 do
+    begin
+      Count := 0;
+      for I := 0 to Entries - 1 do
+        if Abs(CarouselDistance(I, Entries, Target)) < 0.5 then
+        begin
+          Inc(Count);
+          Good := Good and (I = Target);
+        end;
+      Good := Good and (Count = 1);
+    end;
+  Check(Good, 'avatars: no entry of the carousel covers another one');
+
+  // the square in the middle
+  Image := LoadAvatarImage(Path(TestDir + 'User/b.jpg'), 50);
+  Check(Image <> nil, 'avatars: a picture is loaded');
+  if Image = nil then
+    Exit;
+  Check((Image^.w = 50) and (Image^.h = 50), 'avatars: it is a square');
+  Check(HasColor(Image, 3, 3, GREEN) and HasColor(Image, 46, 46, GREEN), 'avatars: it is not distorted');
+  Framed := AddFrame(Image, 1, 0, 0);
+  Check(HasColor(Framed, 0, 25, $FF0000) and HasColor(Framed, 49, 49, $FF0000) and
+        HasColor(Framed, 25, 25, GREEN), 'avatars: it has a frame in the color of the player');
+  Check(HasColor(Image, 2, 25, GREEN), 'avatars: the picture without frame is not changed');
+  SDL_FreeSurface(Framed);
+  SDL_FreeSurface(Image);
+
+  // as for a texture: the size becomes a power of two, the pixels stay
+  Image := SDL_CreateRGBSurface(0, 127, 127, 32, $000000FF, $0000FF00, $00FF0000, $FF000000);
+  SDL_FillRect(Image, nil, $800000FF);
+  Framed := CopyImage(Image);
+  FitImage(Framed, 128, 128);
+  Check((Framed^.w = 128) and (PLongWord(Framed^.pixels)^ = $800000FF) and
+        (PLongWord(PByte(Framed^.pixels) + 126 * Framed^.pitch + 126 * 4)^ = $800000FF) and
+        (PLongWord(PByte(Framed^.pixels) + 127 * 4)^ = 0),
+        'avatars: half transparent pixels are not darkened');
+  SDL_FreeSurface(Framed);
+  SDL_FreeSurface(Image);
+
+  // pictures of phones are turned with a mark in the file
+  WritePicture('User/turned.jpg', 100, 100, [RED, BLUE]);
+  Picture := ReadFile('User/turned.jpg');
+  WriteFile('User/turned.jpg', Copy(Picture, 1, 2) + EXIF + Copy(Picture, 3, Length(Picture)));
+  Image := LoadAvatarImage(Path(TestDir + 'User/turned.jpg'), 50);
+  Check((Image <> nil) and HasColor(Image, 5, 5, RED) and HasColor(Image, 45, 5, RED) and
+        HasColor(Image, 5, 45, BLUE), 'avatars: a picture of a phone is upright');
+  SDL_FreeSurface(Image);
+
+  WriteFile('User/broken.png', SMALL_PNG);
+  Check(LoadAvatarImage(Path(TestDir + 'User/broken.png'), 50) = nil, 'avatars: a broken file is no error');
+  Check(LoadAvatarImage(Path(TestDir + 'User/huge.png'), 50) = nil, 'avatars: a huge picture is no error');
+  // every part of a file can be damaged
+  for I := 0 to 40 do
+  begin
+    Replaced := Copy(Picture, 1, Length(Picture) * I div 40);
+    WriteFile('User/cut.jpg', Replaced);
+    Image := LoadAvatarImage(Path(TestDir + 'User/cut.jpg'), 50);
+    if Image <> nil then
+      SDL_FreeSurface(Image);
+  end;
+  Check(true, 'avatars: incomplete files are no error');
+end;
+
+procedure TestSavePlayers;
+const
+  NAMES: array[0..5] of UTF8String = ('A', 'B', 'C', 'D', 'E', 'F');
+  LEVELS: array[0..5] of integer = (0, 1, 2, 0, 1, 2);
+  COLORS: array[0..5] of integer = (6, 3, 1, 2, 4, 5);
+var
+  Digests: array[0..5] of string;
+  Files: array[0..5] of UTF8String;
+  Shared: array[0..5] of boolean;
+  I: integer;
+
+  function Saved(const Section, Player: string): string;
+  var
+    IniFile: TIniFile;
+  begin
+    IniFile := TIniFile.Create(TestDir + 'players.ini');
+    Result := IniFile.ReadString(Section, Player, 'missing');
+    IniFile.Free;
+  end;
+
+begin
+  WriteFile('players.ini', '[General]'#10'Players=1'#10);
+  Ini.Filename := Path(TestDir + 'players.ini');
+  for I := 0 to 5 do
+  begin
+    Digests[I] := '';
+    Files[I] := '';
+    Shared[I] := false;
+  end;
+
+  // logo, picture, logo for the second player
+  Ini.SavePlayers(4, NAMES, COLORS, LEVELS, Digests, Files, Shared);
+  CheckEquals('6', Saved('General', 'Players'), 'players: the number is saved where it is read');
+  CheckEquals('', Saved('PlayerAvatar', 'P2') + Saved('PlayerAvatarFile', 'P2'), 'players: the logo is saved');
+  Check(Ini.SingColor[0] = 6, 'players: the color for singing is the color of the player');
+  Digests[1] := '0123';
+  Files[1] := 'M'#$C3#$A4'x.jpg';
+  Shared[1] := true;
+  Ini.SavePlayers(1, NAMES, COLORS, LEVELS, Digests, Files, Shared);
+  CheckEquals('0123', Saved('PlayerAvatar', 'P2'), 'players: the picture is saved');
+  CheckEquals(Files[1], Saved('PlayerAvatarFile', 'P2'), 'players: its name is saved');
+  Check((Saved('PlayerAvatarShared', 'P2') = '1') and (Saved('PlayerAvatarShared', 'P1') = '0') and
+        Ini.PlayerAvatarShared[1], 'players: its folder is saved');
+  CheckEquals('', Saved('PlayerAvatar', 'P1') + Saved('PlayerAvatarFile', 'P1'), 'players: the other player keeps the logo');
+  Check((Ini.PlayerAvatar[1] = '0123') and (Ini.PlayerAvatar[0] = ''), 'players: the picture is used at once');
+  Digests[1] := '';
+  Files[1] := '';
+  Ini.SavePlayers(1, NAMES, COLORS, LEVELS, Digests, Files, Shared);
+  CheckEquals('', Saved('PlayerAvatar', 'P2') + Saved('PlayerAvatarFile', 'P2'), 'players: back to the logo');
+  Check((Ini.PlayerAvatar[1] = '') and (Ini.PlayerAvatarFile[1] = ''), 'players: also at once');
+end;
+
 {$IFDEF UNIX}
 type
   PImageData = ^TImageData;
@@ -559,6 +932,8 @@ begin
     TestPaths;
     TestSongs;
     TestCharacters;
+    TestAvatarFiles;
+    TestSavePlayers;
     Ini.DeveloperMode := 1;
     Ini.VocalsInput := 1;
     SoundPath := Path(TestDir + 'none'); // no sounds needed

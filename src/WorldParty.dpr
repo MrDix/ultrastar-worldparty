@@ -293,6 +293,7 @@ UVideo                       in 'media\UVideo.pas',
   UScreenJukeboxPlaylist        in 'screens\UScreenJukeboxPlaylist.pas',
 
 
+  UAvatarFiles               in 'base\UAvatarFiles.pas',
   UAvatars                   in 'base\UAvatars.pas',
   UScreenAbout               in 'screens\UScreenAbout.pas',
   UScreenDevelopers          in 'screens\UScreenDevelopers.pas',

@@ -116,7 +116,11 @@ type
       PlayerColor:    array[0..(IMaxPlayerCount-1)] of integer;
       TeamColor:      array[0..2] of integer;
 
+      // own picture: MD5 and name of the file, both empty for the player logo,
+      // and whether it is in the folder of the game
       PlayerAvatar:   array[0..(IMaxPlayerCount-1)] of string;
+      PlayerAvatarFile: array[0..(IMaxPlayerCount-1)] of UTF8String;
+      PlayerAvatarShared: array[0..(IMaxPlayerCount-1)] of boolean;
       PlayerLevel:    array[0..(IMaxPlayerCount-1)] of integer;
 
       // Templates for Names Mod
@@ -255,8 +259,9 @@ type
         Names: array of UTF8String;
         Colors: array of integer;
         Levels: array of integer;
-        AvatarButtonsMd5: array of string;
-        Avatars: array of integer
+        Avatars: array of string;
+        AvatarFiles: array of UTF8String;
+        AvatarShared: array of boolean
       );
       procedure SaveTeamColors();
       procedure SaveShowWebScore();
@@ -905,6 +910,8 @@ begin
     PlayerColor[I] := IniFile.ReadInteger('PlayerColor', 'P'+IntToStr(I+1), I + 1);
     Self.SingColor[I] := Self.PlayerColor[I];
     PlayerAvatar[I] := IniFile.ReadString('PlayerAvatar', 'P'+IntToStr(I+1), '');
+    PlayerAvatarFile[I] := IniFile.ReadString('PlayerAvatarFile', 'P'+IntToStr(I+1), '');
+    PlayerAvatarShared[I] := IniFile.ReadInteger('PlayerAvatarShared', 'P'+IntToStr(I+1), 0) = 1;
     PlayerLevel[I] := IniFile.ReadInteger('PlayerLevel', 'P'+IntToStr(I+1), 0);
   end;
 
@@ -1402,32 +1409,40 @@ procedure TIni.SavePlayers(
   Names: array of UTF8String;
   Colors: array of integer;
   Levels: array of integer;
-  AvatarButtonsMd5: array of string;
-  Avatars: array of integer
+  Avatars: array of string;
+  AvatarFiles: array of UTF8String;
+  AvatarShared: array of boolean
 );
 var
   IniFile: TIniFile;
-  I, J: integer;
+  I: integer;
   PlayerNumber: string;
 begin
+  Self.Players := TotalNumber;
+  for I := 0 to IMaxPlayerCount - 1 do
+  begin
+    Self.Name[I] := Names[I];
+    Self.PlayerAvatar[I] := Avatars[I];
+    Self.PlayerAvatarFile[I] := AvatarFiles[I];
+    Self.PlayerAvatarShared[I] := AvatarShared[I];
+    Self.PlayerColor[I] := Colors[I];
+    Self.PlayerLevel[I] := Levels[I];
+    Self.SingColor[I] := Colors[I];
+  end;
+
   if not Filename.IsReadOnly() then
   begin
-    Self.Players := TotalNumber;
     IniFile := TIniFile.Create(Filename.ToNative);
-    IniFile.WriteString('Game', 'Players', IPlayers[Players]);
-    for I := 1 to IMaxPlayerCount do
+    IniFile.WriteString('General', 'Players', IPlayers[Players]);
+    for I := 0 to IMaxPlayerCount - 1 do
     begin
-      J := I - 1;
-      Self.Name[J] := Names[J];
-      Self.PlayerAvatar[J] := AvatarButtonsMd5[Avatars[J]];
-      Self.PlayerColor[J] := Colors[J];
-      Self.PlayerLevel[J] := Levels[J];
-      Self.SingColor[J] := Colors[J];
-      PlayerNumber := 'P' + IntToStr(I);
-      IniFile.WriteString('Name', PlayerNumber, Self.Name[J]);
-      IniFile.WriteString('PlayerAvatar', PlayerNumber, Self.PlayerAvatar[J]);
-      IniFile.WriteString('PlayerColor', PlayerNumber, IntToStr(Self.PlayerColor[J]));
-      IniFile.WriteInteger('PlayerLevel', PlayerNumber, Levels[J]);
+      PlayerNumber := 'P' + IntToStr(I + 1);
+      IniFile.WriteString('Name', PlayerNumber, Self.Name[I]);
+      IniFile.WriteString('PlayerAvatar', PlayerNumber, Self.PlayerAvatar[I]);
+      IniFile.WriteString('PlayerAvatarFile', PlayerNumber, Self.PlayerAvatarFile[I]);
+      IniFile.WriteInteger('PlayerAvatarShared', PlayerNumber, Ord(Self.PlayerAvatarShared[I]));
+      IniFile.WriteString('PlayerColor', PlayerNumber, IntToStr(Self.PlayerColor[I]));
+      IniFile.WriteInteger('PlayerLevel', PlayerNumber, Self.PlayerLevel[I]);
     end;
     IniFile.Free();
   end;

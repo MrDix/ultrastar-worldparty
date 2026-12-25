@@ -58,7 +58,8 @@ var
   WebsitePath:      IPath;
   WebScoresPath:    IPath;
   SoundFontsPath:   IPath;
-  AvatarsPath:      IPath;
+  AvatarsPath:      IPath; // beside the game, where older versions had the pictures
+  UserAvatarsPath:  IPath; // the player's own pictures
   ConfigPath:       IPath;
   DatabasePath:     IPath;
 
@@ -314,6 +315,10 @@ begin
   begin
     Log.LogWarn('Screenshot directory "'+ UserPath.ToNative +'" not available', 'InitializePaths');
   end;
+
+  // Own pictures of the players
+  if (not FindPath(UserAvatarsPath, UserPath.Append('avatars'), true)) then
+    Log.LogWarn('Avatar directory "' + UserPath.Append('avatars').ToNative + '" not available or not writable', 'InitializePaths');
 
   // Sing feedback directory, see USingFeedback
   FeedbackPath := UserPath.Append('feedback');

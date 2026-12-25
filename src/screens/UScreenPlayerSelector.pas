@@ -76,12 +76,13 @@ type
 
       PlayerNames:   array [0..UIni.IMaxPlayerCount-1] of UTF8String;
       PlayerAvatars: array [0..UIni.IMaxPlayerCount-1] of integer;
+      AvatarChosen:  array [0..UIni.IMaxPlayerCount-1] of boolean; // otherwise the saved one stays
       PlayerLevel:   array [0..UIni.IMaxPlayerCount-1] of integer;
-      Num: array[0..UIni.IMaxPlayerCount-1] of integer;
+      Num: array[0..UIni.IMaxPlayerCount-1] of integer; // colors of the active players
+      Colors: array[0..UIni.IMaxPlayerCount-1] of integer; // chosen colors, also of players that are not active
       APlayerColor: array of integer;
 
-      PlayerAvatarButton: array of integer;
-      PlayerAvatarButtonMD5: array of string;
+      PlayerAvatarButton: array of integer; // carousel: the logo and the own pictures
     public
       OpenedInOptions: boolean;
 
@@ -95,6 +96,7 @@ type
       procedure SetAnimationProgress(Progress: real); override;
       procedure SetAvatarScroll;
       procedure SkipTo(Target: cardinal);
+      procedure ChooseAvatar(Number: integer);
 
       procedure PlayerColorButton(K: integer);
       function NoRepeatColors(ColorP: integer; CurrentInteraction: integer; Pos: integer):integer;
@@ -106,6 +108,7 @@ type
 
       procedure GenerateAvatars();
       procedure SetPlayerAvatar(Player: integer);
+      procedure SavePlayers();
   end;
 
 const
@@ -114,8 +117,8 @@ const
 implementation
 
 uses
-  Classes,
   Math,
+  UAvatarFiles,
   UAvatars,
   UCommon,
   UGraphic,
@@ -129,7 +132,7 @@ uses
 
 function TScreenPlayerSelector.ParseMouse(MouseButton: integer; BtnDown: boolean; X, Y: integer): boolean;
 var
-  I: integer;
+  I, Front: integer;
 begin
   Result := true;
   if BtnDown then
@@ -150,6 +153,7 @@ begin
     end;
 
   Result := inherited ParseMouse(MouseButton, BtnDown, X, Y);
+  Self.SingButtonPressed := true; //the return key works again after a click
   Self.TransferMouseCords(X, Y);
   for I := 0 to UIni.IMaxPlayerCount - 1 do //on click change to selected player settings or on mouse hover set the focus
     if
@@ -170,20 +174,24 @@ begin
       Exit();
     end;
 
-  for I := Self.PlayerAvatarButton[0] to High(Self.PlayerAvatarButton) + Self.PlayerAvatarButton[0] - 1 do //on click change avatar or on mouse hover set the focus
-    if Self.Button[I].Visible and InRegion(X, Y, Self.Button[I].GetMouseOverArea()) then
-    begin
-      Self.Interaction := 5;
-      if BtnDown then
-        Self.SkipTo(I - Self.PlayerAvatarButton[0]);
+  Front := -1;
+  for I := 0 to High(Self.PlayerAvatarButton) do //on click change avatar or on mouse hover set the focus
+    if
+      Self.Button[Self.PlayerAvatarButton[I]].Visible
+      and Self.InRegion(X, Y, Self.Button[Self.PlayerAvatarButton[I]].GetMouseOverArea())
+      and ((Front = -1) or (Self.Button[Self.PlayerAvatarButton[I]].Z > Self.Button[Self.PlayerAvatarButton[Front]].Z))
+    then
+      Front := I;
 
-      Exit();
-    end;
+  if Front <> -1 then
+  begin
+    Self.Interaction := 5;
+    if BtnDown then
+      Self.ChooseAvatar(Front);
+  end;
 end;
 
 function TScreenPlayerSelector.ParseInput(PressedKey: cardinal; CharCode: UCS4Char; PressedDown: boolean): boolean;
-var
-  CurrentAvatar, PrevAvatar: integer;
 begin
   Result := true;
   if (PressedDown) then
@@ -194,12 +202,9 @@ begin
       case UCS4UpperCase(CharCode) of
         Ord('R'):
           begin
+            //one of the own pictures, the logo stays reachable in the carousel
             Randomize();
-            PrevAvatar := Self.Interaction;
-            repeat
-              CurrentAvatar := Random(Length(Self.PlayerAvatarButton));
-            until (CurrentAvatar <> PrevAvatar) and (CurrentAvatar <> 0);
-            Self.SkipTo(CurrentAvatar);
+            Self.ChooseAvatar(UAvatarFiles.RandomAvatar(High(Self.PlayerAvatarButton), Self.PlayerAvatars[Self.PlayerIndex]));
           end;
       end;
     end
@@ -235,8 +240,7 @@ begin
           if not Self.SingButtonPressed then
             Exit();
 
-          UIni.Ini.SavePlayers(Self.CountIndex, Self.PlayerNames, Self.Num, Self.PlayerLevel, Self.PlayerAvatarButtonMD5, Self.PlayerAvatars);
-          UAvatars.GetAvatarsList().LoadConfig();
+          Self.SavePlayers();
           if Self.SelInteraction in [6, 7] then
             if Self.OpenedInOptions then
               Self.FadeTo(@UGraphic.ScreenOptions, UMusic.SoundLib.Back)
@@ -297,7 +301,7 @@ begin
           end;
 
           if (Interaction = 5) then  //avatar selection
-            Self.SkipTo(IfThen(Self.AvatarTarget + 1 >= Length(Self.PlayerAvatarButton), 0, Round(Self.AvatarTarget) + 1));
+            Self.ChooseAvatar(IfThen(Self.AvatarTarget + 1 >= Length(Self.PlayerAvatarButton), 0, Round(Self.AvatarTarget) + 1));
 
         end;
       SDLK_LEFT:
@@ -341,7 +345,7 @@ begin
 
 
           if (Interaction = 5) then
-            Self.SkipTo(IfThen(Self.AvatarTarget - 1 < 0, Length(Self.PlayerAvatarButton) - 1, Round(Self.AvatarTarget) - 1));
+            Self.ChooseAvatar(IfThen(Self.AvatarTarget - 1 < 0, Length(Self.PlayerAvatarButton) - 1, Round(Self.AvatarTarget) - 1));
 
         end;
 
@@ -349,32 +353,46 @@ begin
   end;
 end;
 
+procedure TScreenPlayerSelector.SavePlayers();
+var
+  I: integer;
+  Avatar: UAvatarFiles.TAvatarFile;
+  Avatars: array [0..UIni.IMaxPlayerCount-1] of string;
+  AvatarFiles: array [0..UIni.IMaxPlayerCount-1] of UTF8String;
+  AvatarShared: array [0..UIni.IMaxPlayerCount-1] of boolean;
+begin
+  for I := 0 to UIni.IMaxPlayerCount - 1 do
+  begin
+    Avatar := UAvatarFiles.AvatarToSave(UAvatars.GetAvatarsList().GetSavedFile(I),
+      UAvatars.GetAvatarsList().GetFile(Self.PlayerAvatars[I]), Self.AvatarChosen[I]);
+    Self.AvatarChosen[I] := false;
+    Avatars[I] := Avatar.MD5;
+    AvatarFiles[I] := Avatar.Name;
+    AvatarShared[I] := Avatar.Shared;
+  end;
+  for I := 0 to StrToInt(UIni.IPlayers[Self.CountIndex]) - 1 do
+    Self.Colors[I] := Self.Num[I];
+
+  UIni.Ini.SavePlayers(Self.CountIndex, Self.PlayerNames, Self.Colors, Self.PlayerLevel, Avatars, AvatarFiles, AvatarShared);
+  UAvatars.GetAvatarsList().LoadConfig();
+end;
+
 procedure TScreenPlayerSelector.GenerateAvatars();
 var
   I: integer;
-  Avatar: UAvatars.TAvatar;
-  Avatars: TFPList;
-  AvatarsList: UAvatars.TAvatarList;
 begin
-  AvatarsList := UAvatars.GetAvatarsList();
-  Avatars := AvatarsList.GetAvatars();
-  SetLength(Self.PlayerAvatarButton, Avatars.Count + 1);
-  SetLength(Self.PlayerAvatarButtonMD5, Avatars.Count + 1);
-  Self.PlayerAvatarButton[0] := Self.AddButton(UThemes.Theme.PlayerSelector.PlayerAvatar);
-  Self.Button[Self.PlayerAvatarButton[0]].Texture := AvatarsList.GetPlayersNo()[1];
-  Self.Button[Self.PlayerAvatarButton[0]].Selectable := false;
-  Self.Button[Self.PlayerAvatarButton[0]].Selected := false;
-  Self.Button[Self.PlayerAvatarButton[0]].Visible := false;
-  for I := 1 to Avatars.Count do
+  SetLength(Self.PlayerAvatarButton, UAvatars.GetAvatarsList().Count() + 1);
+  for I := 0 to High(Self.PlayerAvatarButton) do
   begin
-    Avatar := TAvatar(Avatars[I - 1]);
     Self.PlayerAvatarButton[I] := Self.AddButton(UThemes.Theme.PlayerSelector.PlayerAvatar);
-    Self.PlayerAvatarButtonMD5[I] := Avatar.MD5;
-    Self.Button[Self.PlayerAvatarButton[I]].Texture := Avatar.Texture;
+    Self.Button[Self.PlayerAvatarButton[I]].Texture := UAvatars.GetAvatarsList().GetTexture(I);
     Self.Button[Self.PlayerAvatarButton[I]].Selectable := false;
     Self.Button[Self.PlayerAvatarButton[I]].Selected := false;
     Self.Button[Self.PlayerAvatarButton[I]].Visible := false;
   end;
+
+  //without own pictures there is nothing to choose
+  Self.Button[Self.PlayerAvatar].Visible := UAvatars.GetAvatarsList().Count() > 0;
 end;
 
 procedure TScreenPlayerSelector.ChangeSelectPlayerPosition(Player: integer);
@@ -397,8 +415,8 @@ begin
   // Player Colors
   for I := Count-1 downto 0 do
   begin
-    if (Ini.PlayerColor[I] > 0) then
-      Num[I] := NoRepeatColors(Ini.PlayerColor[I], I, 1)
+    if (Self.Colors[I] > 0) then
+      Num[I] := NoRepeatColors(Self.Colors[I], I, 1)
     else
       Num[I] := NoRepeatColors(1, I, 1);
 
@@ -581,7 +599,7 @@ begin
   Button[PlayerAvatar].SetSelect(false);
 
   Num[PlayerIndex] := K;
-  Ini.PlayerColor[PlayerIndex] := K;
+  Self.Colors[PlayerIndex] := K;
 end;
 
 constructor TScreenPlayerSelector.Create;
@@ -634,7 +652,7 @@ begin
     Statics[PlayerCurrentAvatar[Player]].Texture.ColB := Col.B;
   end
   else
-    Statics[PlayerCurrentAvatar[Player]].Texture := Button[PlayerAvatarButton[PlayerAvatars[Player]]].Texture;
+    Statics[PlayerCurrentAvatar[Player]].Texture := UAvatars.GetAvatarsList().GetTexture(PlayerAvatars[Player]);
 
   Self.Statics[Self.PlayerCurrentAvatar[Player]].Texture.X := UThemes.Theme.PlayerSelector.PlayerSelectAvatar[Player].X;
   Self.Statics[Self.PlayerCurrentAvatar[Player]].Texture.Y := UThemes.Theme.PlayerSelector.PlayerSelectAvatar[Player].Y;
@@ -661,7 +679,10 @@ begin
   begin
     PlayerNames[I] := Ini.Name[I];
     PlayerLevel[I] := Ini.PlayerLevel[I];
-    PlayerAvatars[I] := GetArrayIndex(PlayerAvatarButtonMD5, Ini.PlayerAvatar[I]);
+    PlayerAvatars[I] := UAvatars.GetAvatarsList().GetSaved(I);
+    Self.AvatarChosen[I] := false;
+    Self.Colors[I] := Ini.PlayerColor[I];
+    Self.Num[I] := 0; //the colors of the last time are not in use
   end;
 
   AvatarTarget := PlayerAvatars[PlayerIndex];
@@ -670,10 +691,10 @@ begin
   RefreshPlayers;
 
   // list players
-  for I := 1 to PlayersPlay do
+  for I := 0 to StrToInt(UIni.IPlayers[Self.CountIndex]) - 1 do
   begin
-    Text[PlayerCurrentText[I - 1]].Text := Ini.Name[I - 1];
-    SetPlayerAvatar(I - 1);
+    Text[PlayerCurrentText[I]].Text := Ini.Name[I];
+    SetPlayerAvatar(I);
   end;
 
   PlayerColorButton(Num[PlayerIndex]);
@@ -689,16 +710,15 @@ end;
 
 procedure TScreenPlayerSelector.SetAvatarScroll;
 var
-  B:        integer;
+  B, I:     integer;
   Angle:    real;
   Pos:      real;
-  VS:       integer;
   Padding:  real;
   X:        real;
   Factor:   real;
 begin
-
-  VS := UAvatars.GetAvatarsList().GetAvatars().Count;
+  if High(Self.PlayerAvatarButton) < 1 then
+    Exit();
 
   case NumVisibleAvatars of
     3: Factor := 1;
@@ -707,16 +727,13 @@ begin
    end;
 
   // Update positions of all avatars
-  for B := PlayerAvatarButton[0] to PlayerAvatarButton[VS] do
+  for I := 0 to High(Self.PlayerAvatarButton) do
   begin
+    B := Self.PlayerAvatarButton[I];
     Button[B].Visible := true; // adjust visibility
 
-    // Pos is the distance to the centered avatar in the range [-VS/2..+VS/2]
-    Pos := (B - PlayerAvatarButton[0] - AvatarCurrent);
-    if (Pos < -VS/2) then
-      Pos := Pos + VS
-    else if (Pos > VS/2) then
-      Pos := Pos - VS;
+    // Pos is the distance to the centered avatar
+    Pos := UAvatarFiles.CarouselDistance(I, Length(Self.PlayerAvatarButton), AvatarCurrent);
 
     // Avoid overlapping of the front avatars.
     // Use an alternate position for the others.
@@ -724,7 +741,7 @@ begin
     begin
       if (NumVisibleAvatars > 1) then
       begin
-        Angle := Pi * (Pos / Min(VS, NumVisibleAvatars)); // Range: (-1/4*Pi .. +1/4*Pi)
+        Angle := Pi * (Pos / NumVisibleAvatars); // Range: (-1/2*Pi .. +1/2*Pi)
         Self.Button[B].H := Abs(UThemes.Theme.PlayerSelector.PlayerAvatar.H * cos(Angle*0.8));
         Self.Button[B].W := Abs(UThemes.Theme.PlayerSelector.PlayerAvatar.W * cos(Angle*0.8));
         Padding := (Self.Button[B].W - UThemes.Theme.PlayerSelector.PlayerAvatar.W)/2;
@@ -732,7 +749,7 @@ begin
         Self.Button[B].X := UThemes.Theme.PlayerSelector.PlayerAvatar.X + (UThemes.Theme.PlayerSelector.PlayerAvatar.W * Factor + DistanceVisibleAvatars) * X - Padding;
         Self.Button[B].Y := (UThemes.Theme.PlayerSelector.PlayerAvatar.Y  + (UThemes.Theme.PlayerSelector.PlayerAvatar.H - Abs(UThemes.Theme.PlayerSelector.PlayerAvatar.H * cos(Angle))) * 0.5);
         Self.Button[B].Z := 0.95 - Abs(Pos) * 0.01;
-        Self.Button[B].Texture.Int := IfThen(B <> PlayerAvatarButton[PlayerAvatars[PlayerIndex]], 0.7, 1);
+        Self.Button[B].Texture.Int := IfThen(I <> PlayerAvatars[PlayerIndex], 0.7, 1);
       end
       else
       begin
@@ -764,6 +781,15 @@ begin
   Self.SetPlayerAvatar(Self.PlayerIndex);
 end;
 
+{ the player has selected a picture or the logo }
+procedure TScreenPlayerSelector.ChooseAvatar(Number: integer);
+begin
+  if Number = Self.PlayerAvatars[Self.PlayerIndex] then //a click on the current one changes nothing
+    Exit;
+  Self.SkipTo(Number);
+  Self.AvatarChosen[Self.PlayerIndex] := true;
+end;
+
 function TScreenPlayerSelector.Draw: boolean;
 var
   dx: real;
@@ -787,7 +813,7 @@ begin
 
     AvatarCurrent := AvatarCurrent + dx*dt;
 
-    if SameValue(AvatarCurrent, AvatarTarget, 0.002) and (UAvatars.GetAvatarsList().GetAvatars().Count > 0) then
+    if SameValue(AvatarCurrent, AvatarTarget, 0.002) then
     begin
       isScrolling := false;
       AvatarCurrent := AvatarTarget;
