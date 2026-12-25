@@ -163,9 +163,8 @@ begin
     Sums[I] := Sums[I] + Values[I] * Weights[I];
 end;
 
-{$ASMMODE INTEL}
-
 {$IFDEF CPUI386}
+  {$ASMMODE INTEL}
   {$DEFINE USE_SSE}
 
 { the same as SumPortable for two pixels: Sums[0..7] of Values1, Sums[8..15] of
@@ -241,6 +240,7 @@ end;
 {$ENDIF}
 
 {$IF Defined(CPUX86_64) and Defined(UNIX)}
+  {$ASMMODE INTEL}
   {$DEFINE USE_SSE}
 
 // parameters in rdi, rsi, rdx, rcx, r8
