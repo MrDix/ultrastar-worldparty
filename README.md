@@ -151,6 +151,9 @@ countdown of three seconds. The player gets it when you choose "Keep":
 - The webcam is only switched on while the dialog is open. If its driver does
   not answer, the webcam can stay on until the driver returns. The game tells
   you then.
+- The first start of a webcam can take long, for example if a security program
+  asks whether the game may use it. The dialog waits for it until you choose
+  "Cancel".
 - The game uses the webcam that is selected in its options, or the first one
   if the webcam is off there.
 - A new photo does not replace an older one. Old photos stay until you delete
@@ -172,9 +175,9 @@ variable `WORLDPARTY_WEBCAM` selects another source, on Linux a device file
 such as `/dev/video4`.
 
 For tests of the photo dialog without a webcam, set `WORLDPARTY_TEST_CAMERA` to
-`picture`, `empty`, `missing`, `busy`, `stuck`, `unplugged` or `frozen` (see
-`src/base/UPhotoCamera.pas`), or to the name of a JPG or PNG file that is used
-as the picture of the camera.
+`picture`, `empty`, `missing`, `busy`, `slow`, `stuck`, `unplugged` or `frozen`
+(see `src/base/UPhotoCamera.pas`), or to the name of a JPG or PNG file that is
+used as the picture of the camera.
 
 ## Building
 

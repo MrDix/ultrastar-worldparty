@@ -54,6 +54,7 @@ type
       var
         Camera: TPhotoCamera;
         Step: TStep;
+        Waiting: boolean; // the message that the driver takes long is shown
         OnKeep: TKeepPhotoEvent;
         Cutout: TCutout;
         Picture: PSDL_Surface;
@@ -152,9 +153,14 @@ end;
 
 { the player closes the dialog }
 procedure TScreenPhoto.Leave();
+var
+  Opening: boolean;
 begin
+  // The webcam is also busy if the player cancels while it is switched on. This
+  // is only worth a message if the driver has a problem.
+  Opening := Self.Camera.GetState() = csOpening;
   Self.Close();
-  if UPhotoCamera.CameraBusy() and not UGraphic.ScreenPopupError.Visible then
+  if not Opening and UPhotoCamera.CameraBusy() and not UGraphic.ScreenPopupError.Visible then
     UGraphic.ScreenPopupError.ShowPopup(ULanguage.Language.Translate('SING_OPTIONS_WEBCAM_BUSY'));
 end;
 
@@ -179,15 +185,21 @@ begin
   Self.Forget();
   Log.LogStatus('Webcam on', 'TScreenPhoto');
   Self.Camera.Start(UPhotoCamera.CreateCameraSource());
+  Self.Waiting := false;
   Self.SetStep(stOpening, 'SING_PLAYER_PHOTO_OPENING');
 end;
 
 procedure TScreenPhoto.SwitchOff();
+var
+  State: TCameraState;
 begin
-  if Self.Camera.GetState() = csOff then
+  State := Self.Camera.GetState();
+  if State = csOff then
     Exit;
   if Self.Camera.Stop() then
     Log.LogStatus('Webcam off', 'TScreenPhoto')
+  else if State = csOpening then
+    Log.LogStatus('Webcam off as soon as it is open', 'TScreenPhoto')
   else
     Log.LogError('The driver of the webcam does not answer', 'TScreenPhoto');
 end;
@@ -287,16 +299,20 @@ begin
 
   Self.UpdatePicture();
   case Self.Camera.GetState() of
+    csWaiting:
+      if not Self.Waiting then
+      begin
+        Self.Waiting := true;
+        Log.LogStatus('Still waiting for the driver of the webcam', 'TScreenPhoto');
+        Self.SetStep(stOpening, 'SING_PLAYER_PHOTO_WAITING');
+      end;
     csRunning:
       if (Self.Step = stOpening) and (Self.Picture <> nil) then
         Self.SetStep(stLive, 'SING_PLAYER_PHOTO_OUTLINE');
     csFailed:
       begin
         Self.SwitchOff();
-        if UPhotoCamera.CameraBusy() then
-          Self.SetStep(stFailed, 'SING_OPTIONS_WEBCAM_BUSY')
-        else
-          Self.SetStep(stFailed, NO_WEBCAM);
+        Self.SetStep(stFailed, NO_WEBCAM);
       end;
     csLost:
       begin

@@ -84,6 +84,7 @@ uses
   UScreenSingController,
   URecord,
   UBeatTimer,
+  UPhotoCamera,
   UPlatform,
   USkins,
   UThemes,
@@ -261,6 +262,13 @@ begin
          DataBase.Destroy();
     end;
 
+    {$IFDEF MSWINDOWS}
+    // Everything is saved. A driver of a webcam that does not answer can also
+    // block the rest: libraries cannot be unloaded while it loads one.
+    if ScreenPlayerSelector <> nil then
+      ScreenPlayerSelector.OnHide(); // switches the webcam off
+    UPhotoCamera.EndWithoutCleanup();
+    {$ENDIF}
 
     Log.LogStatus('Finalize Media', 'Finalization');
     FinalizeMedia();

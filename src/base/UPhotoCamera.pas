@@ -27,7 +27,8 @@ unit UPhotoCamera;
  *
  * Opening a camera can take seconds, and a call may never return if a driver
  * has a problem. That is why the camera is only used in a thread of its own,
- * and the game never waits for it without a limit.
+ * and the game never waits for it without a limit. After the camera was used,
+ * the process ends without the usual cleanup, see EndWithoutCleanup.
  *
  * The pictures only exist in memory, nothing in this unit writes or sends
  * them. *}
@@ -62,6 +63,8 @@ type
   TCameraState = (
     csOff,
     csOpening, // no picture yet
+    csWaiting, // the same, but it takes unusually long. The driver may still
+               // answer, for example after a question of the system
     csRunning,
     csFailed,  // there is no camera, or it cannot be used
     csLost     // no more pictures, for example because it was unplugged
@@ -70,16 +73,16 @@ type
   TCameraThread = class(TThread)
     private
       Source: TCameraSource;
-      Lock: TRTLCriticalSection;
-      // the following ones are protected by Lock
+      OpenTimeout: cardinal;
+      // the following ones are protected by CameraLock
       Picture: PSDL_Surface;
       PictureTime: cardinal;
-      HasPictures, Failed, Done, Abandoned: boolean;
+      Opened, HasPictures, Failed, Done: boolean;
       procedure ReadPictures();
     protected
       procedure Execute(); override;
     public
-      constructor Create(CameraSource: TCameraSource);
+      constructor Create(CameraSource: TCameraSource; Timeout: cardinal);
       destructor Destroy(); override;
   end;
 
@@ -88,13 +91,17 @@ type
       Thread: TCameraThread;
       StartTime: cardinal;
     public
-      OpenTimeout: cardinal; // milliseconds until the first picture
-      LostTimeout: cardinal; // milliseconds between two pictures
-      StopTimeout: cardinal; // milliseconds that Stop waits at most
+      // all in milliseconds
+      WaitTimeout: cardinal;   // until csWaiting
+      OpenTimeout: cardinal;   // until the first picture of an open camera
+      LostTimeout: cardinal;   // between two pictures
+      StopTimeout: cardinal;   // Stop waits at most so long for an open camera
+      CancelTimeout: cardinal; // and so long for one that is still opening
       constructor Create();
       destructor Destroy(); override;
-      { switches the camera on and returns at once. Source is freed by this
-        class }
+      { switches the camera on and returns at once. If a driver still has not
+        returned from an earlier use, the camera is opened after that. Source is
+        freed by this class }
       procedure Start(Source: TCameraSource);
       { switches the camera off. False if a driver does not answer, the thread
         switches the camera off then as soon as the driver returns }
@@ -106,9 +113,13 @@ type
 
 { false if the game was built without the library for webcams }
 function CameraSupported(): boolean;
-{ whether a thread still uses the webcam. After Stop only if the driver does not
-  answer }
+{ whether a thread still uses the webcam. After Stop only if the driver has not
+  answered yet }
 function CameraBusy(): boolean;
+{ Ends the process at once if a TPhotoCamera was used, otherwise it does nothing.
+  Also called automatically at every end of the process, before the units are
+  finalized }
+procedure EndWithoutCleanup();
 { the webcam of the options, or the first one if the webcam is off there. The
   environment variable WORLDPARTY_TEST_CAMERA replaces it by a synthetic one,
   see TTestCamera }
@@ -122,6 +133,8 @@ implementation
 uses
   {$IFDEF MSWINDOWS}
   Windows,
+  {$ELSE}
+  BaseUnix,
   {$ENDIF}
   opencv_highgui,
   Math,
@@ -132,9 +145,14 @@ uses
   UPath;
 
 var
-  // Number of threads that use the webcam. The library is not made for two at
-  // the same time, and there can be an old one if a driver does not answer.
+  // 1 while a thread uses the webcam. The library is not made for two at the same
+  // time, and there can be an old one if a driver does not answer.
   CameraUsers: longint = 0;
+  // only used in the main thread
+  CameraUsed: boolean = false;
+  // Exists until the end of the process: a thread that was given up frees its own
+  // object, and the main thread could still be leaving a lock in there.
+  CameraLock: TRTLCriticalSection;
 
 const
   TEST_CAMERA = 'WORLDPARTY_TEST_CAMERA';
@@ -160,6 +178,7 @@ type
       empty      the same without a person
       missing    there is no camera
       busy       the camera opens but there are no pictures
+      slow       the driver returns after 12 seconds
       stuck      the driver does not return for a minute
       unplugged  no more pictures after four seconds
       frozen     the last picture is repeated after four seconds
@@ -198,6 +217,28 @@ end;
 function CameraBusy(): boolean;
 begin
   Result := InterLockedExchangeAdd(CameraUsers, 0) > 0;
+end;
+
+{ The usual end is not safe while a thread is in the driver: the thread would go
+  on without the runtime library, or the system would stop it anywhere in the
+  driver and then run the cleanup of the libraries, which can crash. It is not
+  known what a driver leaves behind after an error, so this is done after every
+  use. Settings, scores and the log file are already written, and the system
+  releases the webcam. }
+procedure EndWithoutCleanup();
+begin
+  if not CameraUsed then
+    Exit;
+  {$PUSH}{$I-}
+  Flush(Output);
+  Flush(ErrOutput);
+  IOResult();
+  {$POP}
+  {$IFDEF MSWINDOWS}
+  TerminateProcess(GetCurrentProcess(), ExitCode);
+  {$ELSE}
+  fpExit(ExitCode);
+  {$ENDIF}
 end;
 
 function CreateCameraSource(): TCameraSource;
@@ -315,7 +356,9 @@ end;
 function TTestCamera.Open(): boolean;
 begin
   SDL_Delay(500);
-  if Self.Mode = 'stuck' then
+  if Self.Mode = 'slow' then
+    SDL_Delay(12000)
+  else if Self.Mode = 'stuck' then
     SDL_Delay(60000);
   Self.StartTime := SDL_GetTicks();
   if FileExists(Self.Mode) then
@@ -380,10 +423,10 @@ end;
 
 { TCameraThread }
 
-constructor TCameraThread.Create(CameraSource: TCameraSource);
+constructor TCameraThread.Create(CameraSource: TCameraSource; Timeout: cardinal);
 begin
   Self.Source := CameraSource;
-  InitCriticalSection(Self.Lock);
+  Self.OpenTimeout := Timeout;
   inherited Create(false);
 end;
 
@@ -393,43 +436,57 @@ begin
   if Self.Picture <> nil then
     SDL_FreeSurface(Self.Picture);
   Self.Source.Free;
-  DoneCriticalSection(Self.Lock);
 end;
 
 procedure TCameraThread.Execute();
+var
+  Mine: boolean;
 begin
-  // the library was written in C++ and does not expect them
-  UCommon.DisableFloatingPointExceptions();
-  {$IFDEF MSWINDOWS}
-  CoInitializeEx(nil, 0); // for this thread, multithreaded
-  {$ENDIF}
-  if InterLockedIncrement(CameraUsers) = 1 then
+  // wait for an older thread if its driver has not returned yet
+  repeat
+    Mine := InterLockedCompareExchange(CameraUsers, 1, 0) = 0;
+    if not Mine then
+      SDL_Delay(20);
+  until Mine or Self.Terminated;
+
+  if Mine then
+  begin
+    {$IFDEF MSWINDOWS}
+    CoInitializeEx(nil, 0); // for this thread, multithreaded
+    {$ENDIF}
     try
-      try
-        if Self.Source.Open() then
-          Self.ReadPictures();
-      finally
-        Self.Source.Close();
-      end;
+      // the library was written in C++ and does not expect them
+      UCommon.DisableFloatingPointExceptions();
+      if not Self.Terminated then
+        try
+          if Self.Source.Open() then
+          begin
+            UCommon.DisableFloatingPointExceptions(); // a driver can change this
+            Self.ReadPictures();
+          end;
+        finally
+          Self.Source.Close();
+        end;
     except
       // reported as failure or loss of the camera
     end;
-  InterLockedDecrement(CameraUsers);
-  {$IFDEF MSWINDOWS}
-  CoUninitialize();
-  {$ENDIF}
+    {$IFDEF MSWINDOWS}
+    CoUninitialize();
+    {$ENDIF}
+    InterLockedExchange(CameraUsers, 0);
+  end;
 
-  EnterCriticalSection(Self.Lock);
+  EnterCriticalSection(CameraLock);
   Self.Failed := true;
   Self.Done := true;
-  Self.FreeOnTerminate := Self.Abandoned;
-  LeaveCriticalSection(Self.Lock);
+  LeaveCriticalSection(CameraLock);
 end;
 
+{ until the thread is stopped, or if an open camera has no pictures at all }
 procedure TCameraThread.ReadPictures();
 var
   New: PSDL_Surface;
-  Before: cardinal;
+  OpenTime, Before: cardinal;
   Repeated: boolean;
   Digest, LastDigest: cardinal;
 
@@ -452,7 +509,11 @@ var
 
 begin
   LastDigest := 0;
-  while not Self.Terminated do
+  OpenTime := SDL_GetTicks();
+  EnterCriticalSection(CameraLock);
+  Self.Opened := true;
+  LeaveCriticalSection(CameraLock);
+  while not Self.Terminated and (Self.HasPictures or (Elapsed(OpenTime) <= Self.OpenTimeout)) do
   begin
     Before := SDL_GetTicks();
     New := Self.Source.Read();
@@ -471,13 +532,13 @@ begin
       Continue;
     end;
 
-    EnterCriticalSection(Self.Lock);
+    EnterCriticalSection(CameraLock);
     if Self.Picture <> nil then
       SDL_FreeSurface(Self.Picture);
     Self.Picture := New;
     Self.PictureTime := SDL_GetTicks();
     Self.HasPictures := true;
-    LeaveCriticalSection(Self.Lock);
+    LeaveCriticalSection(CameraLock);
   end;
 end;
 
@@ -486,9 +547,11 @@ end;
 constructor TPhotoCamera.Create();
 begin
   inherited Create();
+  Self.WaitTimeout := 5000;
   Self.OpenTimeout := 10000;
   Self.LostTimeout := 3000;
   Self.StopTimeout := 2000;
+  Self.CancelTimeout := 100;
 end;
 
 destructor TPhotoCamera.Destroy();
@@ -500,13 +563,14 @@ end;
 procedure TPhotoCamera.Start(Source: TCameraSource);
 begin
   Self.Stop();
+  CameraUsed := true;
   Self.StartTime := SDL_GetTicks();
-  Self.Thread := TCameraThread.Create(Source);
+  Self.Thread := TCameraThread.Create(Source, Self.OpenTimeout);
 end;
 
 function TPhotoCamera.Stop(): boolean;
 var
-  StopTime: cardinal;
+  StopTime, Timeout: cardinal;
 begin
   Result := true;
   if Self.Thread = nil then
@@ -515,18 +579,22 @@ begin
   Self.Thread.Terminate();
   StopTime := SDL_GetTicks();
   repeat
-    EnterCriticalSection(Self.Thread.Lock);
+    EnterCriticalSection(CameraLock);
     // Execute is skipped if the thread was stopped before it could start
     Result := Self.Thread.Done or Self.Thread.Finished;
-    if not Result and (Elapsed(StopTime) >= Self.StopTimeout) then
+    if Self.Thread.Opened then
+      Timeout := Self.StopTimeout
+    else // this can take long, and the player wants to go on
+      Timeout := Self.CancelTimeout;
+    if not Result and (Elapsed(StopTime) >= Timeout) then
     begin
       // the thread frees itself at its end and must not be used any more
-      Self.Thread.Abandoned := true;
-      LeaveCriticalSection(Self.Thread.Lock);
+      Self.Thread.FreeOnTerminate := true;
+      LeaveCriticalSection(CameraLock);
       Self.Thread := nil;
       Exit;
     end;
-    LeaveCriticalSection(Self.Thread.Lock);
+    LeaveCriticalSection(CameraLock);
     if not Result then
       SDL_Delay(5);
   until Result;
@@ -539,7 +607,7 @@ function TPhotoCamera.GetState(): TCameraState;
 begin
   if Self.Thread = nil then
     Exit(csOff);
-  EnterCriticalSection(Self.Thread.Lock);
+  EnterCriticalSection(CameraLock);
   if Self.Thread.HasPictures then
   begin
     if Self.Thread.Failed or (Elapsed(Self.Thread.PictureTime) > Self.LostTimeout) then
@@ -547,21 +615,27 @@ begin
     else
       Result := csRunning;
   end
-  else if Self.Thread.Failed or (Elapsed(Self.StartTime) > Self.OpenTimeout) then
+  else if Self.Thread.Failed then
     Result := csFailed
+  else if Elapsed(Self.StartTime) > Self.WaitTimeout then
+    Result := csWaiting
   else
     Result := csOpening;
-  LeaveCriticalSection(Self.Thread.Lock);
+  LeaveCriticalSection(CameraLock);
 end;
 
 function TPhotoCamera.GetPicture(): PSDL_Surface;
 begin
   if Self.Thread = nil then
     Exit(nil);
-  EnterCriticalSection(Self.Thread.Lock);
+  EnterCriticalSection(CameraLock);
   Result := Self.Thread.Picture;
   Self.Thread.Picture := nil;
-  LeaveCriticalSection(Self.Thread.Lock);
+  LeaveCriticalSection(CameraLock);
 end;
+
+initialization
+  InitCriticalSection(CameraLock);
+  AddExitProc(@EndWithoutCleanup);
 
 end.

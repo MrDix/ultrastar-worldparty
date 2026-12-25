@@ -1176,9 +1176,11 @@ var
 
 begin
   Camera := TPhotoCamera.Create();
+  Camera.WaitTimeout := 300;
   Camera.OpenTimeout := 1000;
   Camera.LostTimeout := 500;
   Camera.StopTimeout := 3000;
+  Camera.CancelTimeout := 3000; // the computer can be busy
   Check((Camera.GetState() = csOff) and (Camera.GetPicture() = nil) and Camera.Stop(), 'camera: it is off at first');
 
   Use(fmGood);
@@ -1227,14 +1229,26 @@ begin
   Use(fmException);
   Check(Reaches(csLost), 'camera: an exception is a loss');
   Check(Camera.Stop() and IsReleased(), 'camera: and released after an exception');
+  Check(not CameraBusy(), 'camera: another one can use it then');
 
-  Camera.StopTimeout := 200;
+  // the driver answers after a long time, for example after a question
   DriverAnswers := RTLEventCreate();
   Use(fmStuck);
+  Check(Reaches(csWaiting) and (Opened = 1), 'camera: the player can be told that it takes long');
+  SDL_Delay(Camera.OpenTimeout + 200);
+  Check(Camera.GetState() = csWaiting, 'camera: this is not a failure');
+  RTLEventSetEvent(DriverAnswers);
+  Check(Reaches(csRunning), 'camera: there are pictures when the driver answers');
+  Check(Camera.Stop() and IsReleased(), 'camera: and it is released');
+
+  RTLEventResetEvent(DriverAnswers);
+  Use(fmStuck);
   Check(Counts(Opened, 1), 'camera: the driver is asked');
+  Camera.CancelTimeout := 100;
   Start := SDL_GetTicks();
-  Check(not Camera.Stop() and (SDL_GetTicks() - Start < 1000), 'camera: a driver that hangs does not stop the game');
-  Check((Camera.GetState() = csOff) and (Closed = 0), 'camera: it is given up');
+  Check(not Camera.Stop() and (SDL_GetTicks() - Start < 1000), 'camera: cancelling does not wait for the driver');
+  Check((Camera.GetState() = csOff) and (Closed = 0) and CameraBusy(), 'camera: it is given up');
+  Camera.CancelTimeout := 3000;
 
   // the sing screen and a second dialog must not use the library now
   OldCapture := Pointer(cvCreateCameraCapture);
@@ -1245,19 +1259,28 @@ begin
   SingWebcam.Restart();
   Check(CameraBusy() and (Captures = 0) and (SingWebcam.Capture = nil) and
         (SingWebcam.GetProblem() = 'SING_OPTIONS_WEBCAM_BUSY'), 'camera: other screens do not open it meanwhile');
-  Camera.StopTimeout := 3000;
   Camera.Start(TFakeCamera.Create(fmGood));
-  Check(Reaches(csFailed) and (Opened = 1), 'camera: a second dialog does not open it, too');
-  Check(Camera.Stop() and CameraBusy(), 'camera: it is still busy');
+  Check(Reaches(csWaiting) and (Opened = 1), 'camera: a second dialog waits');
+  Check(Camera.Stop() and (Opened = 1) and (Freed = 1) and CameraBusy(),
+        'camera: the second one can be cancelled');
+  Camera.Start(TFakeCamera.Create(fmGood));
+  Check(Reaches(csWaiting) and (Opened = 1), 'camera: a third dialog waits');
   RTLEventSetEvent(DriverAnswers);
-  Check(Counts(Freed, 2) and (Opened = 1) and (Closed = 1) and not CameraBusy(), // also the refused one
-        'camera: and switched off when the driver answers');
-  RTLEventDestroy(DriverAnswers);
-  SingWebcam.Restart();
-  Check((Captures = 1) and (SingWebcam.GetProblem() = 'SING_OPTIONS_WEBCAM_NO_WEBCAM'), 'camera: other screens can open it again');
+  Good := Counts(Freed, 2);
+  Check(Good and (Closed = 1), 'camera: the first one is switched off when the driver answers');
+  if Good then
+  begin
+    RTLEventDestroy(DriverAnswers);
+    Check(Reaches(csRunning) and (Opened = 2), 'camera: then the third one has pictures');
+    Check(Camera.Stop() and (Closed = 2) and (Freed = 3) and not CameraBusy(), 'camera: and is switched off');
+    SingWebcam.Restart();
+    Check((Captures = 1) and (SingWebcam.GetProblem() = 'SING_OPTIONS_WEBCAM_NO_WEBCAM'), 'camera: other screens can open it again');
+  end;
   SingWebcam.Free;
   Ini.WebCamID := 0;
   Pointer(cvCreateCameraCapture) := OldCapture;
+  if not Good then
+    Exit; // the thread may still wait for the event, so nothing is freed
 
   Use(fmGood);
   Check(Reaches(csRunning), 'camera: another one works after that');
