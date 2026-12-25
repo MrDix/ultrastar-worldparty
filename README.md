@@ -114,6 +114,9 @@ profile, after the player logo, which is always the first choice:
   the folder `deleted`. To get a picture back, move it back to `avatars` and
   start the game again. To delete it for good, delete it there. A picture
   whose file was replaced in the meantime is not moved.
+  On Linux and macOS some file systems, for example network folders, cannot
+  move a file without the risk of replacing another one. There the game says
+  that it cannot delete the picture, and you can move the file yourself.
 - Do not use one `config.ini` for this and an older version by turns. The older
   one does not know the names and folders of the pictures and does not update
   them.
