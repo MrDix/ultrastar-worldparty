@@ -113,7 +113,8 @@ Pictures in the folder `avatars` of the game, where older versions looked for
 them, still work. The player pictures that came with older versions are not
 shown any more, and the installer for Windows removes them.
 
-In the party modes, all players have the logo in the color of their team.
+In party mode, all singers have the logo in the color of their team, in a
+tournament in the color of their side.
 
 ### Webcam
 
