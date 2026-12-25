@@ -128,8 +128,7 @@ type
       TextTotalScore:       array[1..UIni.IMaxPlayerCount] of integer;
 
       PlayerStatic:         array[1..UIni.IMaxPlayerCount] of array of integer;
-      AvatarStatic:         array[1..UIni.IMaxPlayerCount] of integer;
-      AvatarStaticRef:      array[1..UIni.IMaxPlayerCount] of Integer;
+      AvatarStatic:         array[1..UIni.IMaxPlayerCount] of integer; // index of player
       { texture pairs for swapping when screens = 2
         first array level: index of player ( actually this is a position
           1    - Player 1 if PlayersPlay = 1 <- we don't need swapping here
@@ -767,13 +766,10 @@ begin
         Text[TextTotalScore[I + 1 + Max]].ColG := Col.G;
         Text[TextTotalScore[I + 1 + Max]].ColB := Col.B;
       end;
-      if((PlayersPlay > Max) and (Screen = 2)) then
+      if (PlayersPlay > Max) then
       begin
-        Statics[AvatarStaticRef[PlayersPlay-Max+I+1]].Visible:=true;
-      end
-      else if((PlayersPlay > Max) and (Screen = 1)) then
-      begin
-        Statics[AvatarStaticRef[PlayersPlay-Max+I+1]].Visible:=false;
+        Statics[AvatarStatic[I + 1]].Visible := (Screen = 1);
+        Statics[AvatarStatic[I + 1 + Max]].Visible := (Screen = 2);
       end;
     end;
 
@@ -801,7 +797,7 @@ var
   I: integer;
   R, G, B: real;
   Col2: integer;
-  ArrayStartModifier: integer;
+  ArrayStartModifier, Position: integer;
   AvatarPlayerTextures: UAvatars.TAvatarPlayerTextures;
 begin
   inherited Create;
@@ -910,30 +906,23 @@ begin
   AvatarPlayerTextures := UAvatars.GetAvatarsList().GetPlayers();
   for I := 1 to PlayersPlay do
   begin
-    if((Screens = 2) and (PlayersPlay > 3) and (I > Trunc(PlayersPlay/2))) then
+    // the second screen has the same positions as the first one
+    Position := I + ArrayStartModifier;
+    if (Screens = 2) and (PlayersPlay > 3) and (I > PlayersPlay div 2) then
+      Position := Position - PlayersPlay div 2;
+
+    AvatarStatic[I] := AddStatic(Theme.Score.AvatarStatic[Position]);
+    with Statics[AvatarStatic[I]] do
     begin
-      AvatarStatic[I + ArrayStartModifier] := AddStatic(Theme.Score.AvatarStatic[I-Trunc(PlayersPlay/2) + ArrayStartModifier]);
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture := AvatarPlayerTextures[I];
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture.X := Theme.Score.AvatarStatic[I-Trunc(PlayersPlay/2) + ArrayStartModifier].X;
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture.Y := Theme.Score.AvatarStatic[I-Trunc(PlayersPlay/2) + ArrayStartModifier].Y;
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture.H := Theme.Score.AvatarStatic[I-Trunc(PlayersPlay/2) + ArrayStartModifier].H;
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture.W := Theme.Score.AvatarStatic[I-Trunc(PlayersPlay/2) + ArrayStartModifier].W;
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture.Z := Theme.Score.AvatarStatic[I-Trunc(PlayersPlay/2) + ArrayStartModifier].Z;
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture.Alpha := Theme.Score.AvatarStatic[I-Trunc(PlayersPlay/2) + ArrayStartModifier].Alpha;
-    end
-    else
-    begin
-      AvatarStatic[I + ArrayStartModifier] := AddStatic(Theme.Score.AvatarStatic[I + ArrayStartModifier]);
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture := AvatarPlayerTextures[I];
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture.X := Theme.Score.AvatarStatic[I + ArrayStartModifier].X;
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture.Y := Theme.Score.AvatarStatic[I + ArrayStartModifier].Y;
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture.H := Theme.Score.AvatarStatic[I + ArrayStartModifier].H;
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture.W := Theme.Score.AvatarStatic[I + ArrayStartModifier].W;
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture.Z := Theme.Score.AvatarStatic[I + ArrayStartModifier].Z;
-      Statics[AvatarStatic[I + ArrayStartModifier]].Texture.Alpha := Theme.Score.AvatarStatic[I + ArrayStartModifier].Alpha;
+      Texture := AvatarPlayerTextures[I];
+      Texture.X := Theme.Score.AvatarStatic[Position].X;
+      Texture.Y := Theme.Score.AvatarStatic[Position].Y;
+      Texture.H := Theme.Score.AvatarStatic[Position].H;
+      Texture.W := Theme.Score.AvatarStatic[Position].W;
+      Texture.Z := Theme.Score.AvatarStatic[Position].Z;
+      Texture.Alpha := Theme.Score.AvatarStatic[Position].Alpha;
+      Visible := true;
     end;
-    Statics[AvatarStatic[I + ArrayStartModifier]].Visible := true;
-    AvatarStaticRef[I]:=AvatarStatic[I + ArrayStartModifier];
   end;
 
   if (PlayersPlay <= 3) or (Screens = 2) then

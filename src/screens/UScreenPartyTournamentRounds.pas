@@ -119,6 +119,7 @@ uses
   UMain,
   ULanguage,
   ULog,
+  UAvatars,
   UUnicodeUtils, UMenuText;
 
 procedure OnFinish(Value: boolean; Data: Pointer);
@@ -162,6 +163,7 @@ begin
             Ini.SingColor[1] := Num[1];
 
             LoadPlayersColors;
+            UAvatars.GetAvatarsList().SetPlayers(true);
 
             freeandnil(ScreenSing);
             ScreenSing  := TScreenSingController.Create;

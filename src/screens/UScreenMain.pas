@@ -65,6 +65,7 @@ implementation
 uses
   Classes,
   dglOpenGL,
+  UAvatars,
   UGraphic,
   UNote,
   UIni,
@@ -107,6 +108,7 @@ begin
             begin
               if Self.CheckSongs() then
               begin
+                UAvatars.GetAvatarsList().EndParty();
                 UGraphic.ScreenSong.Mode := smNormal;
                 Screen := @UGraphic.ScreenSong;
               end;
