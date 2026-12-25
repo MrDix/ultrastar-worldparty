@@ -485,7 +485,7 @@ end;
 { the photo becomes the picture of the current player }
 function TScreenPlayerSelector.KeepPhoto(Image: PSDL_Surface): boolean;
 var
-  FileName: IPath;
+  FileName, Target: IPath;
   Number: integer;
 begin
   Result := false;
@@ -496,7 +496,7 @@ begin
   if Number = 0 then
   begin
     ULog.Log.LogError('Cannot use the new photo "' + FileName.ToNative() + '"', 'TScreenPlayerSelector');
-    FileName.DeleteFile(); //our new file, the player is told that nothing was saved
+    UAvatarFiles.MoveToSubfolder(FileName, Target); //the player is told that nothing was saved
     Exit;
   end;
   Self.GenerateAvatars();

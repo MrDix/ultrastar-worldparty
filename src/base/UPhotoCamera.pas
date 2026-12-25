@@ -107,6 +107,9 @@ type
         switches the camera off then as soon as the driver returns }
       function Stop(): boolean;
       function GetState(): TCameraState;
+      { no picture yet, no matter how long it takes: the driver has no problem that
+        the player has to know }
+      function IsOpening(): boolean;
       { the newest picture if there is a new one, or nil. The caller frees it }
       function GetPicture(): PSDL_Surface;
   end;
@@ -622,6 +625,11 @@ begin
   else
     Result := csOpening;
   LeaveCriticalSection(CameraLock);
+end;
+
+function TPhotoCamera.IsOpening(): boolean;
+begin
+  Result := Self.GetState() in [csOpening, csWaiting];
 end;
 
 function TPhotoCamera.GetPicture(): PSDL_Surface;

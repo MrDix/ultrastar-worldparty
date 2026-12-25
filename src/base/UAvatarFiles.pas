@@ -93,19 +93,18 @@ function CarouselDistance(Entry, Entries: integer; Center: real): real;
   part of an old version of the game }
 function ReadAvatarFile(const FileName: IPath; out Avatar: TAvatarFile): boolean;
 
-{ Whether photos can be saved in the folder and files can be removed there, which
-  is also needed to give a photo its name. Tries it with an empty file: a
-  read-only folder of Windows can be writable, and access rights are not visible
-  in its attributes }
+{ Whether photos can be saved in the folder, which is created if necessary }
 function CanSavePhoto(const Folder: IPath): boolean;
-{ Creates an empty file. On Unix only its owner can read it, also after a photo
-  was written into it }
-function CreateNewFile(const FileName: IPath): TFileResult;
-{ Gives a file another name. An existing file is never replaced }
+{ Gives a file another name. The system does it in one step and refuses a name
+  that is taken, so a file of another program is never replaced. Fails on Unix if
+  the file system does not support this }
 function MoveToNewName(const Source, Target: IPath): TFileResult;
 { Saves a photo in the folder and returns its name, or PATH_NONE. An existing
-  file is never changed, and the photo gets its name when it is complete }
+  file is never changed. On Unix only the owner can read the photo }
 function SavePhoto(const Folder: IPath; Image: PSDL_Surface; Time: TDateTime): IPath;
+{ Moves one file into the subfolder DELETED_FOLDER of its folder, which is created
+  if necessary }
+function MoveToSubfolder(const FileName: IPath; out Target: IPath): boolean;
 { Moves a picture, and its copy with the same name in another one of the
   folders, into the subfolder DELETED_FOLDER of its folder. The game never reads,
   overwrites or empties this subfolder. A file that is already gone is no error.
@@ -129,6 +128,12 @@ function AddBackground(Image: PSDL_Surface; R, G, B: real): PSDL_Surface;
 { the same with a frame in this color }
 function AddFrame(Image: PSDL_Surface; R, G, B: real): PSDL_Surface;
 
+{$IFDEF UNIX}
+var
+  // only for tests: MoveToNewName fails with this error of the system
+  TestMoveError: longint = 0;
+{$ENDIF}
+
 implementation
 
 uses
@@ -136,6 +141,9 @@ uses
   Windows,
   {$ELSE}
   BaseUnix,
+  {$ENDIF}
+  {$IFDEF LINUX}
+  syscall,
   {$ENDIF}
   Classes,
   Math,
@@ -631,25 +639,8 @@ begin
     Turn(Result, Info.Orientation);
 end;
 
-{ whether the file contains exactly this picture }
-function IsSaved(const FileName: IPath; Image: PSDL_Surface): boolean;
-var
-  Loaded, Converted: PSDL_Surface;
-  Y: integer;
-begin
-  Result := false;
-  Loaded := LoadImage(FileName);
-  if Loaded = nil then
-    Exit;
-  Converted := SDL_ConvertSurfaceFormat(Loaded, SDL_PIXELFORMAT_ABGR8888, 0);
-  SDL_FreeSurface(Loaded);
-  if Converted = nil then
-    Exit;
-  Result := (Converted^.w = Image^.w) and (Converted^.h = Image^.h);
-  for Y := 0 to Image^.h - 1 do
-    Result := Result and CompareMem(PixelAt(Converted, 0, Y), PixelAt(Image, 0, Y), Image^.w * 4);
-  SDL_FreeSurface(Converted);
-end;
+type
+  TPNGSignature = array[0..7] of byte;
 
 const
   // limit for the numbers behind a name
@@ -667,43 +658,82 @@ begin
 end;
 {$ENDIF}
 
-function CreateNewFile(const FileName: IPath): TFileResult;
-var
-  Handle: THandle;
+{ creates a file. On Unix only its owner can read it }
+function CreateNewFile(const FileName: IPath; out Handle: THandle): TFileResult;
 begin
   Result := frDone;
   {$IFDEF MSWINDOWS}
   Handle := CreateFileW(PWideChar(FileName.ToWide()), GENERIC_WRITE, 0, nil, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, 0);
   if Handle = INVALID_HANDLE_VALUE then
-    Result := NameResult(GetLastError(), FileName)
-  else
-    CloseHandle(Handle);
+    Result := NameResult(GetLastError(), FileName);
   {$ELSE}
   Handle := fpOpen(FileName.ToNative(), O_WRONLY or O_CREAT or O_EXCL, &600);
-  if Handle >= 0 then
-    fpClose(Handle)
-  else if fpGetErrno() = ESysEEXIST then
-    Result := frTaken
-  else
-    Result := frFailed;
+  if Handle < 0 then
+    if fpGetErrno() = ESysEEXIST then
+      Result := frTaken
+    else
+      Result := frFailed;
   {$ENDIF}
 end;
 
-function MoveToNewName(const Source, Target: IPath): TFileResult;
+{$IFDEF UNIX}
+{$IFDEF DARWIN}
+function renamex_np(Source, Target: PChar; Flags: cuint): cint; cdecl; external 'c' name 'renamex_np';
+{$ENDIF}
+
+{ Renames a file if the new name is free, in one step. Returns 0 or the error of
+  the system. File systems without this function answer EINVAL or ENOTSUP }
+function RenameIfFree(const Source, Target: RawByteString): cint;
+{$IF DEFINED(DARWIN)}
+const
+  RENAME_EXCL = 4;
 begin
-  {$IFDEF MSWINDOWS}
+  Result := 0;
+  if renamex_np(PChar(Source), PChar(Target), RENAME_EXCL) <> 0 then
+    Result := fpGetErrno();
+end;
+{$ELSEIF DEFINED(LINUX) AND (DEFINED(CPUX86_64) OR DEFINED(CPUI386) OR DEFINED(CPUARM) OR DEFINED(CPUAARCH64))}
+const
+  // renameat2 as system call, as older C libraries do not have it
+  SYS_RENAMEAT2 = {$IF DEFINED(CPUX86_64)}316{$ELSEIF DEFINED(CPUI386)}353{$ELSEIF DEFINED(CPUARM)}382{$ELSE}276{$ENDIF};
+  CURRENT_FOLDER = -100; // AT_FDCWD
+  RENAME_NOREPLACE = 1;
+begin
+  Result := 0;
+  if do_syscall(SYS_RENAMEAT2, TSysParam(CURRENT_FOLDER), TSysParam(PChar(Source)),
+    TSysParam(CURRENT_FOLDER), TSysParam(PChar(Target)), RENAME_NOREPLACE) <> 0 then
+    Result := fpGetErrno();
+end;
+{$ELSE}
+begin
+  Result := ESysENOSYS;
+end;
+{$ENDIF}
+{$ENDIF}
+
+function MoveToNewName(const Source, Target: IPath): TFileResult;
+{$IFDEF UNIX}
+var
+  Error: cint;
+{$ENDIF}
+begin
   Result := frDone;
+  {$IFDEF MSWINDOWS}
   if not MoveFileW(PWideChar(Source.ToWide()), PWideChar(Target.ToWide())) then // never replaces a file
     Result := NameResult(GetLastError(), Target);
   {$ELSE}
-  // Renaming replaces a file. That is why the name is reserved with an empty file
-  // of our own, only this one is replaced.
-  Result := CreateNewFile(Target);
-  if (Result = frDone) and (fpRename(PChar(Source.ToNative()), PChar(Target.ToNative())) <> 0) then
+  Error := TestMoveError;
+  if Error = 0 then
+    Error := RenameIfFree(Source.ToNative(), Target.ToNative());
+  if Error = ESysEEXIST then
+    Result := frTaken
+  else if Error <> 0 then
   begin
+    // There is no other way without the risk to replace or delete a file that
+    // another program puts there at the same time
+    Log.LogWarn('"' + Source.ToNative() + '" cannot become "' + Target.ToNative() + '": ' +
+      SysErrorMessage(Error) + ' (' + IntToStr(Error) + ')', 'MoveToNewName');
     Result := frFailed;
-    if not Target.DeleteFile() then
-      Log.LogWarn('Cannot remove the empty file "' + Target.ToNative() + '"', 'MoveToNewName');
   end;
   {$ENDIF}
 end;
@@ -717,64 +747,128 @@ begin
   Result := Result + Extension;
 end;
 
-{ reserves a free name in the folder for a file that is not finished }
-function CreateTemporary(const Folder: IPath; const Name: string; out Target, Temporary: IPath): boolean;
-var
-  Number: integer;
-  Created: TFileResult;
-begin
-  Folder.CreateDirectory(true); // if it was deleted since the game was started
-  for Number := 1 to MAX_NAMES do
-  begin
-    Target := Folder.Append(NumberedName(Name, '.png', Number));
-    if Target.Exists() then
-      Continue;
-    // the game does not offer files with this extension
-    Temporary := Folder.Append(Target.GetName().ToUTF8() + '.tmp');
-    Created := CreateNewFile(Temporary);
-    if Created <> frTaken then
-      Exit(Created = frDone);
-  end;
-  Result := false;
-end;
-
 function CanSavePhoto(const Folder: IPath): boolean;
+{$IFDEF MSWINDOWS}
+const
+  DELETE_ACCESS = $00010000; // DELETE in the documentation of Windows
 var
-  Target, Temporary: IPath;
+  Handle: THandle;
+{$ENDIF}
 begin
-  Result := (Folder <> nil) and Folder.IsSet() and
-    CreateTemporary(Folder, 'Webcam photo test', Target, Temporary) and Temporary.DeleteFile();
+  Result := false;
+  if (Folder = nil) or Folder.IsUnset() then
+    Exit;
+  Folder.CreateDirectory(true); // if it was deleted since the game was started
+  {$IFDEF MSWINDOWS}
+  // A read-only folder can be writable, and access rights are not visible in its
+  // attributes. The system removes this file with the handle.
+  Handle := CreateFileW(PWideChar(Folder.Append('Webcam photo test ' + IntToStr(GetCurrentProcessId()) + '.tmp').ToWide()),
+    GENERIC_WRITE or DELETE_ACCESS, 0, nil, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY or FILE_FLAG_DELETE_ON_CLOSE, 0);
+  Result := Handle <> INVALID_HANDLE_VALUE;
+  if Result then
+    CloseHandle(Handle);
+  {$ELSE}
+  Result := Folder.IsDirectory() and (fpAccess(Folder.ToNative(), W_OK or X_OK) = 0);
+  {$ENDIF}
 end;
 
+{ the picture as PNG file in the memory, empty if this is not possible }
+function EncodePNG(Image: PSDL_Surface): TBytes;
+var
+  Target: PSDL_RWops;
+  Loaded, Converted: PSDL_Surface;
+  Size: Int64;
+  Y: integer;
+  Good: boolean;
+begin
+  // more than the picture needs without any compression
+  SetLength(Result, Image^.w * Image^.h * 5 + 65536);
+  Target := SDL_RWFromMem(@Result[0], Length(Result));
+  if Target = nil then
+    Exit(nil);
+  Good := IMG_SavePNG_RW(Image, Target, 0) = 0;
+  Size := SDL_RWtell(Target);
+  SDL_RWclose(Target);
+  if not Good or (Size <= SizeOf(TPNGSignature)) or (Size >= Length(Result)) then
+    Exit(nil);
+  SetLength(Result, Size);
+
+  // not every version of the library reports all errors
+  Good := false;
+  Loaded := IMG_Load_RW(SDL_RWFromMem(@Result[0], Size), 1);
+  if Loaded <> nil then
+  begin
+    Converted := SDL_ConvertSurfaceFormat(Loaded, SDL_PIXELFORMAT_ABGR8888, 0);
+    SDL_FreeSurface(Loaded);
+    if Converted <> nil then
+    begin
+      Good := (Converted^.w = Image^.w) and (Converted^.h = Image^.h);
+      if Good then
+        for Y := 0 to Image^.h - 1 do
+          Good := Good and CompareMem(PixelAt(Converted, 0, Y), PixelAt(Image, 0, Y), Image^.w * 4);
+      SDL_FreeSurface(Converted);
+    end;
+  end;
+  if not Good then
+    Result := nil;
+end;
+
+{ Writes a PNG file. The signature is the last part, so a file that is not complete
+  is no picture for the game }
+function WritePNG(Handle: THandle; const Data: TBytes): boolean;
+const
+  EMPTY: TPNGSignature = (0, 0, 0, 0, 0, 0, 0, 0);
+var
+  Rest: integer;
+begin
+  Rest := Length(Data) - SizeOf(EMPTY);
+  Result := (FileWrite(Handle, EMPTY, SizeOf(EMPTY)) = SizeOf(EMPTY)) and
+    (FileWrite(Handle, Data[SizeOf(EMPTY)], Rest) = Rest) and FileFlush(Handle) and
+    (FileSeek(Handle, 0, fsFromBeginning) = 0) and
+    (FileWrite(Handle, Data[0], SizeOf(EMPTY)) = SizeOf(EMPTY));
+end;
+
+{ The new file gets its final name at once and is only written with its handle. So
+  nothing has to be renamed or deleted, where another program could have put a file
+  of its own in the meantime. }
 function SavePhoto(const Folder: IPath; Image: PSDL_Surface; Time: TDateTime): IPath;
 var
   Name: string;
-  Target, Temporary: IPath;
-  Moved: TFileResult;
-  I: integer;
+  Data: TBytes;
+  Target: IPath;
+  Handle: THandle;
+  Number: integer;
+  Saved: boolean;
 begin
   Result := PATH_NONE;
   if (Folder = nil) or Folder.IsUnset() or (Image = nil) then
     Exit;
 
+  Data := EncodePNG(Image);
   Name := FormatDateTime('"Webcam photo "yyyy"-"mm"-"dd" "hh"-"nn"-"ss', Time);
-  for I := 1 to MAX_NAMES do
-  begin
-    if not CreateTemporary(Folder, Name, Target, Temporary) then
+  Folder.CreateDirectory(true); // if it was deleted since the game was started
+  if Data <> nil then
+    for Number := 1 to MAX_NAMES do
+    begin
+      Target := Folder.Append(NumberedName(Name, '.png', Number));
+      case CreateNewFile(Target, Handle) of
+        frTaken:
+          Continue;
+        frFailed:
+          Break;
+      end;
+      Saved := WritePNG(Handle, Data);
+      if not Saved then // for example no space, do not use more of it
+        FileTruncate(Handle, 0);
+      FileClose(Handle);
+      if Saved then
+        Exit(Target);
+      Log.LogError('"' + Target.ToNative() + '" cannot be written, an empty file is left', 'SavePhoto');
       Break;
-    Moved := frFailed;
-    if (IMG_SavePNG(Image, PChar(Temporary.ToUTF8())) = 0) and IsSaved(Temporary, Image) then
-      Moved := MoveToNewName(Temporary, Target);
-    if Moved = frDone then
-      Exit(Target);
-    // try the next name only if another program took this one in the meantime
-    if not Temporary.DeleteFile() or (Moved = frFailed) then
-      Break;
-  end;
+    end;
   Log.LogError('Cannot save a photo in "' + Folder.ToNative() + '"', 'SavePhoto');
 end;
 
-{ moves one file, the subfolder is created if necessary }
 function MoveToSubfolder(const FileName: IPath; out Target: IPath): boolean;
 var
   Folder: IPath;

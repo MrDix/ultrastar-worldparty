@@ -148,9 +148,9 @@ countdown of three seconds. The player gets it when you choose "Keep":
   without any service on the internet. The photo is only saved in your folder
   `avatars`, as `Webcam photo <date> <time>.png`, and only if you keep it. On
   Linux and macOS only you can read the file.
-- The webcam is only switched on while the dialog is open. If its driver does
-  not answer, the webcam can stay on until the driver returns. The game tells
-  you then.
+- The webcam is only switched on while the dialog is open. If you cancel while
+  it is being switched on, it can light up for a moment when its driver is
+  ready. If the driver does not switch it off, the game tells you.
 - The first start of a webcam can take long, for example if a security program
   asks whether the game may use it. The dialog waits for it until you choose
   "Cancel".

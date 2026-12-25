@@ -838,7 +838,6 @@ begin
   Check(ReadFile('Ph'#$C3#$B6'tos/new/' + NAME) = Content, 'photos: the first one is not changed');
   Files := FindAvatarFiles([Folder]);
   Check(Length(Files) = 2, 'photos: both are offered');
-  Check(not Folder.Append(NAME + '.tmp').Exists(), 'photos: no temporary file is left');
 
   Loaded := LoadAvatarImage(First, 40);
   Check((Loaded <> nil) and HasColor(Loaded, 5, 5, RED) and HasColor(Loaded, 35, 5, BLUE) and
@@ -846,11 +845,18 @@ begin
   SDL_FreeSurface(Loaded);
 
   // an unfinished photo of a crash is not offered and not overwritten
-  WriteFile('Photos/' + NAME + '.tmp', 'x');
+  WriteFile('Photos/' + NAME, StringOfChar(#0, 8) + Copy(Content, 9, Length(Content)));
   Check(Length(FindAvatarFiles([Path(TestDir + 'Photos')])) = 0, 'photos: unfinished ones are not offered');
+  ForceDirectories(TestDir + 'Photos/Webcam photo 2026-12-25 14-03-02 (2).png');
+  {$IFDEF UNIX}
+  Check(fpSymlink('nowhere', PChar(TestDir + 'Photos/Webcam photo 2026-12-25 14-03-02 (3).png')) = 0, 'photos: a link');
+  {$ELSE}
+  WriteFile('Photos/Webcam photo 2026-12-25 14-03-02 (3).png', 'x');
+  {$ENDIF}
   Second := SavePhoto(Path(TestDir + 'Photos'), Image, Time);
-  CheckEquals('Webcam photo 2026-12-25 14-03-02 (2).png', Second.GetName().ToUTF8(), 'photos: they are not overwritten');
-  CheckEquals('x', ReadFile('Photos/' + NAME + '.tmp'), 'photos: and not changed');
+  CheckEquals('Webcam photo 2026-12-25 14-03-02 (4).png', Second.GetName().ToUTF8(), 'photos: files, folders and links are not replaced');
+  Check((Copy(ReadFile('Photos/' + NAME), 1, 8) = StringOfChar(#0, 8)) and not Path(TestDir + 'Photos/nowhere').Exists() and
+        (ReadFile('Photos/Webcam photo 2026-12-25 14-03-02 (4).png') = Content), 'photos: and not changed');
 
   WriteFile('file', 'x');
   Check(SavePhoto(Path(TestDir + 'file/folder'), Image, Time).IsUnset(), 'photos: a folder that cannot be used is no crash');
@@ -864,8 +870,6 @@ begin
         (fpStat(Folder.Append('deleted').Append(NAME).ToNative(), Info) = 0) and (Info.st_mode and &777 = &600) and
         (MoveToNewName(Folder.Append('deleted').Append(NAME), First) = frDone), 'photos: also after they were deleted');
   {$ENDIF}
-  Check((CreateNewFile(First) = frTaken) and (ReadFile('Ph'#$C3#$B6'tos/new/' + NAME) = Content),
-        'photos: an existing file cannot be created again');
   WriteFile('Photos/a.tmp', 'new');
   WriteFile('Photos/b.txt', 'old');
   Check((MoveToNewName(Path(TestDir + 'Photos/a.tmp'), Path(TestDir + 'Photos/b.txt')) = frTaken) and
@@ -877,9 +881,13 @@ begin
   Check((MoveToNewName(Path(TestDir + 'Photos/a.tmp'), Path(TestDir + 'Photos/d.txt')) = frFailed) and
         not Path(TestDir + 'Photos/d.txt').Exists(), 'photos: a missing file is a failure, nothing is left');
   ForceDirectories(TestDir + 'Photos/folder');
-  Check((CreateNewFile(Path(TestDir + 'Photos/folder')) = frTaken) and
-        (MoveToNewName(Path(TestDir + 'Photos/c.txt'), Path(TestDir + 'Photos/folder')) = frTaken) and
-        (CreateNewFile(Path(TestDir + 'file/a.txt')) = frFailed), 'photos: the name of a folder is taken, too');
+  Check((MoveToNewName(Path(TestDir + 'Photos/c.txt'), Path(TestDir + 'Photos/folder')) = frTaken) and
+        (MoveToNewName(Path(TestDir + 'Photos/c.txt'), Path(TestDir + 'file/a.txt')) = frFailed) and
+        (ReadFile('Photos/c.txt') = 'new'), 'photos: the name of a folder is taken, too');
+  {$IFDEF UNIX}
+  Check((MoveToNewName(Path(TestDir + 'Photos/c.txt'), Path(TestDir + 'Photos/Webcam photo 2026-12-25 14-03-02 (3).png')) = frTaken) and
+        (fpReadLink(TestDir + 'Photos/Webcam photo 2026-12-25 14-03-02 (3).png') = 'nowhere'), 'photos: the name of a link, too');
+  {$ENDIF}
   {$IFDEF MSWINDOWS}
   FileSetAttr(TestDir + 'Photos', faReadOnly);
   Check(CanSavePhoto(Path(TestDir + 'Photos')), 'photos: the attribute of a folder does not matter');
@@ -938,11 +946,11 @@ begin
   Kept := KeepFiles(TestDir + 'Keep/photos', true);
   if Kept then
   begin
-    Check(not CanSavePhoto(Folder) and (CountFiles(TestDir + 'Keep/photos') = 2), 'keep: no photos, this is noticed before');
+    CanSavePhoto(Folder);
+    Check(CountFiles(TestDir + 'Keep/photos') = 1, 'keep: nothing is left of the check');
     Image := SDL_CreateRGBSurface(0, 40, 40, 32, $000000FF, $0000FF00, $00FF0000, $FF000000);
-    // on Unix also the reserved name is left
-    Check(SavePhoto(Folder, Image, Now()).IsUnset() and (CountFiles(TestDir + 'Keep/photos') <= 4),
-          'keep: a photo is not tried again and again');
+    Check(SavePhoto(Folder, Image, Now()).IsFile() and (CountFiles(TestDir + 'Keep/photos') = 2),
+          'keep: saving a photo needs no other rights');
     SDL_FreeSurface(Image);
     Check(ReadAvatarFile(Folder.Append('a.jpg'), Avatar) and not MoveToDeleted([Folder], Avatar) and
           Folder.Append('a.jpg').IsFile() and (CountFiles(TestDir + 'Keep/photos/deleted') = 0),
@@ -953,13 +961,13 @@ begin
     WriteLn('skipped  keep: folders that keep their files');
 
   {$IFDEF UNIX}
-  // the picture could go, but its new name cannot be replaced
+  // the picture can go, a new name is no problem, but it cannot come back
   Folder := Path(TestDir + 'Keep/trash');
   if Kept and KeepFiles(TestDir + 'Keep/trash/deleted', true) then
   begin
-    Check(ReadAvatarFile(Folder.Append('b.jpg'), Avatar) and not MoveToDeleted([Folder], Avatar) and
-          Folder.Append('b.jpg').IsFile() and (CountFiles(TestDir + 'Keep/trash/deleted') <= 2),
-          'keep: moving is not tried again and again');
+    Check(ReadAvatarFile(Folder.Append('b.jpg'), Avatar) and MoveToDeleted([Folder], Avatar) and
+          not Folder.Append('b.jpg').Exists() and (CountFiles(TestDir + 'Keep/trash/deleted') = 2),
+          'keep: a picture can be moved to such a folder');
     KeepFiles(TestDir + 'Keep/trash/deleted', false);
   end;
   {$ENDIF}
@@ -1049,6 +1057,16 @@ begin
   Check(ReadAvatarFile(Shared.Append('a.jpg'), Avatar) and not MoveToDeleted([User, Shared], Avatar) and
         (fpReadLink(TestDir + 'Trash/link/a.jpg') = 'files/real.jpg') and Has('Trash/link/files/real.jpg') and
         (fpReadLink(TestDir + 'Trash/link/deleted/a.jpg') = ''), 'deleted: what is not the picture after the move goes back');
+
+  // a file system that cannot move without replacing
+  WriteFile('Trash/simple/a.jpg', Content);
+  Shared := Path(TestDir + 'Trash/simple');
+  Check(ReadAvatarFile(Shared.Append('a.jpg'), Avatar), 'deleted: a picture is there');
+  TestMoveError := ESysEINVAL;
+  Check(not MoveToDeleted([User, Shared], Avatar) and Has('Trash/simple/a.jpg') and
+        not Shared.Append('deleted').Exists(), 'deleted: nothing is changed without support of the file system');
+  TestMoveError := 0;
+  Check(MoveToDeleted([User, Shared], Avatar) and Has('Trash/simple/deleted/a.jpg'), 'deleted: and moved with it');
 
   if fpGetUID() <> 0 then
   begin
@@ -1336,12 +1354,14 @@ begin
   // the driver answers after a long time, for example after a question
   DriverAnswers := RTLEventCreate();
   Use(fmStuck);
+  Check(Camera.IsOpening(), 'camera: it is opening');
   Check(Reaches(csWaiting) and (Opened = 1), 'camera: the player can be told that it takes long');
+  Check(Camera.IsOpening(), 'camera: it still is opening then');
   SDL_Delay(Camera.OpenTimeout + 200);
   Check(Camera.GetState() = csWaiting, 'camera: this is not a failure');
   RTLEventSetEvent(DriverAnswers);
-  Check(Reaches(csRunning), 'camera: there are pictures when the driver answers');
-  Check(Camera.Stop() and IsReleased(), 'camera: and it is released');
+  Check(Reaches(csRunning) and not Camera.IsOpening(), 'camera: there are pictures when the driver answers');
+  Check(Camera.Stop() and IsReleased() and not Camera.IsOpening(), 'camera: and it is released');
 
   RTLEventResetEvent(DriverAnswers);
   Use(fmStuck);
