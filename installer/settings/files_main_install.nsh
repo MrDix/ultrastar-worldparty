@@ -10,7 +10,7 @@ RMDir /r "$INSTDIR\Skins"
 RMDir /r "$INSTDIR\Plugins"
 RMDir /r "$INSTDIR\Languages"
 RMDir /r "$INSTDIR\Webs"
-RMDir /r "$INSTDIR\Avatars"
+!insertmacro RemoveOldAvatars
 
 ; Create Directories:
 

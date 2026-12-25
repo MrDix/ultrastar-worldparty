@@ -28,6 +28,7 @@
 
 !include "${path_settings}\variables.nsh"
 !include "${path_settings}\functions.nsh"
+!include "${path_settings}\old_avatars.nsh"
 
 ; ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~
 ; Export Settings

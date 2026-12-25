@@ -30,6 +30,12 @@ jobs:
           VNAME="$(cat VERSION)-$(git rev-parse --short HEAD)"
           echo "versionName=$VNAME" >> "$GITHUB_ENV"
 
+      - name: Check the list of old player pictures
+        shell: bash
+        run: |
+          git fetch --depth 1 origin "$(sed -n 's/^COMMIT = "\(.*\)"/\1/p' tests/check_old_avatars.py)"
+          python tests/check_old_avatars.py
+
       - name: Cache FPC installer
         id: cache-fpc
         uses: actions/cache@v4
