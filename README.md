@@ -156,7 +156,9 @@ countdown of three seconds. The player gets it when you choose "Keep":
   its driver is ready. If the driver hangs then, the webcam can stay on until the
   driver answers or the game ends, without a message, because the dialog is
   already closed. If the webcam is already on when you close the dialog and its
-  driver does not answer, it can also stay on, and the game tells you.
+  driver does not answer, it can also stay on. The game tells you, unless it
+  has to show another error at this moment, for example that your settings
+  cannot be saved.
 - The first start of a webcam can take long, for example if a security program
   asks whether the game may use it. The dialog waits for it until you choose
   "Cancel".
