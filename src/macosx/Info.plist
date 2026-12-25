@@ -27,7 +27,7 @@
 	<key>LSMinimumSystemVersion</key>
 	<string>@MINIMUM_SYSTEM@</string>
 	<key>NSCameraUsageDescription</key>
-	<string>The picture of the webcam can be shown while singing.</string>
+	<string>The picture of the webcam can be shown while singing, and players can take a photo of themselves.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>

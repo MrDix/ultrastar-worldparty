@@ -1432,7 +1432,7 @@ begin
             begin
               fShowWebCam := false;
               fShowBackground := true;
-              ScreenPopupError.ShowPopup(Language.Translate('SING_OPTIONS_WEBCAM_NO_WEBCAM'))
+              ScreenPopupError.ShowPopup(Language.Translate(Webcam.GetProblem()))
             end
             else
               fShowWebCam := true;

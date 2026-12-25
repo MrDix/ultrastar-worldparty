@@ -30,8 +30,10 @@ interface
 
 uses
   SDL2,
+  SysUtils,
   UAvatarFiles,
   UIni,
+  UPath,
   UTexture;
 
 type
@@ -43,10 +45,17 @@ type
       Files: TAvatarFiles;
       Images: array of PSDL_Surface;
       Textures: array of TTexture;
+      Transparent: array of boolean;
+      TextureColors: array of integer; // behind the transparent pictures
       AvatarPlayerTextures: TAvatarPlayerTextures;
       AvatarPlayerNoTextures: TAvatarPlayerTextures;
       FramedTextures: TAvatarPlayerTextures; // own pictures in AvatarPlayerTextures
+      IconTextures: TAvatarPlayerTextures; // for GetIcon
+      IconNumbers, IconColors: array[1..UIni.IMaxPlayerCount] of integer;
       PartyColors: boolean;
+      procedure SetCount(Count: integer);
+      procedure LoadFiles();
+      function CreateTexture(Number, Color: integer): TTexture;
       { Makes the textures of GetPlayers new, the old ones are not valid any
         more. Only for LoadConfig, which also makes the screens new that have
         copies of them }
@@ -55,7 +64,25 @@ type
       constructor Create();
       function Count(): integer; // own pictures
       function GetFile(Number: integer): TAvatarFile; // empty for the logo
-      function GetTexture(Number: integer): TTexture;
+      { for the carousel, with the color of a player (see UThemes.GetPlayerColor)
+        behind transparent pictures. The texture for the last color is not valid
+        any more then }
+      function GetTexture(Number, Color: integer): TTexture;
+      { the same for the small picture of a player (from 0) in the profiles }
+      function GetIcon(Player, Number, Color: integer): TTexture;
+      { Adds a photo as last picture, which has no file yet. Returns its number, or
+        0 if that is not possible }
+      function AddPhoto(Photo: PSDL_Surface): integer;
+      { Creates the file of this picture, Data is the encoded photo. False if that
+        is not possible, then the picture has to be removed }
+      function SavePhoto(Number: integer; const Data: TBytes): boolean;
+      { forgets a picture, the numbers of the following ones become smaller }
+      procedure Remove(Number: integer);
+      { Reads the folders again. The numbers belong to other pictures then, and
+        the screens with the pictures of the players are new }
+      procedure Reload();
+      { number of this picture (see UAvatarFiles.FindAvatar), 0 for the logo }
+      function Find(const Avatar: TAvatarFile): integer;
       { What is saved for the player (from 0) in the settings, the file can be
         missing }
       function GetSavedFile(Player: integer): TAvatarFile;
@@ -77,9 +104,9 @@ procedure SetAvatarsList();
 implementation
 
 uses
-  SysUtils,
   UCommon,
   UGraphic,
+  ULog,
   UNote,
   UPathUtils,
   UScreenScore,
@@ -105,13 +132,32 @@ end;
 
 constructor TAvatarList.Create();
 var
+  I: integer;
+begin
+  inherited Create();
+  Self.LoadFiles();
+  for I := 1 to UIni.IMaxPlayerCount do
+    Self.AvatarPlayerNoTextures[I] := UTexture.Texture.LoadTexture(USkins.Skin.GetTextureFileName('NoAvatar_P' + IntToStr(I)), TEXTURE_TYPE_TRANSPARENT, $FFFFFF);
+
+  Self.LoadConfig();
+end;
+
+procedure TAvatarList.Reload();
+begin
+  while Self.Count() > 0 do
+    Self.Remove(Self.Count());
+  Self.LoadFiles();
+  Self.LoadConfig();
+end;
+
+{ the list has to be empty }
+procedure TAvatarList.LoadFiles();
+var
   I, Used: integer;
   Image: PSDL_Surface;
 begin
-  inherited Create();
   Self.Files := UAvatarFiles.FindAvatarFiles([UPathUtils.UserAvatarsPath, UPathUtils.AvatarsPath]);
-  SetLength(Self.Images, Length(Self.Files));
-  SetLength(Self.Textures, Length(Self.Files));
+  Self.SetCount(Length(Self.Files));
   Used := 0;
   for I := 0 to High(Self.Files) do
   begin
@@ -119,25 +165,42 @@ begin
     if Image = nil then //broken file
       Continue;
 
-    Self.Textures[Used] := UTexture.Texture.CreateTexture(Image, Self.Files[I].FileName);
-    if Self.Textures[Used].TexNum = 0 then
-    begin
-      SDL_FreeSurface(Image);
-      Continue;
-    end;
-
     Self.Files[Used] := Self.Files[I];
     Self.Images[Used] := Image;
-    Inc(Used);
+    Self.Transparent[Used] := UAvatarFiles.IsTransparent(Image);
+    Self.Textures[Used] := Self.CreateTexture(Used + 1, 0);
+    if Self.Textures[Used].TexNum = 0 then
+      SDL_FreeSurface(Image)
+    else
+      Inc(Used);
   end;
-  SetLength(Self.Files, Used);
-  SetLength(Self.Images, Used);
-  SetLength(Self.Textures, Used);
+  Self.SetCount(Used);
+end;
 
-  for I := 1 to UIni.IMaxPlayerCount do
-    Self.AvatarPlayerNoTextures[I] := UTexture.Texture.LoadTexture(USkins.Skin.GetTextureFileName('NoAvatar_P' + IntToStr(I)), TEXTURE_TYPE_TRANSPARENT, $FFFFFF);
+procedure TAvatarList.SetCount(Count: integer);
+begin
+  SetLength(Self.Files, Count);
+  SetLength(Self.Images, Count);
+  SetLength(Self.Textures, Count);
+  SetLength(Self.Transparent, Count);
+  SetLength(Self.TextureColors, Count);
+end;
 
-  Self.LoadConfig();
+function TAvatarList.CreateTexture(Number, Color: integer): TTexture;
+var
+  Col: TRGB;
+  Colored: PSDL_Surface;
+begin
+  if not Self.Transparent[Number - 1] then
+    Exit(UTexture.Texture.CreateTexture(Self.Images[Number - 1], Self.Files[Number - 1].FileName));
+
+  FillChar(Result, SizeOf(Result), 0);
+  Col := UThemes.GetPlayerColor(Color);
+  Colored := UAvatarFiles.AddBackground(Self.Images[Number - 1], Col.R, Col.G, Col.B);
+  if Colored = nil then
+    Exit;
+  Result := UTexture.Texture.CreateTexture(Colored, Self.Files[Number - 1].FileName);
+  SDL_FreeSurface(Colored);
 end;
 
 function TAvatarList.Count(): integer;
@@ -167,18 +230,113 @@ begin
   Result.Shared := UIni.Ini.PlayerAvatarShared[Player];
 end;
 
-function TAvatarList.GetTexture(Number: integer): TTexture;
+function TAvatarList.GetTexture(Number, Color: integer): TTexture;
+var
+  New: TTexture;
 begin
-  if Number > 0 then
-    Result := Self.Textures[Number - 1]
-  else
-    Result := Self.AvatarPlayerNoTextures[1];
+  if Number = 0 then
+    Exit(Self.AvatarPlayerNoTextures[1]);
+  if Self.Transparent[Number - 1] and (Self.TextureColors[Number - 1] <> Color) then
+  begin
+    New := Self.CreateTexture(Number, Color);
+    if New.TexNum <> 0 then
+    begin
+      UTexture.Texture.UnLoadTexture(Self.Textures[Number - 1]);
+      Self.Textures[Number - 1] := New;
+      Self.TextureColors[Number - 1] := Color;
+    end;
+  end;
+  Result := Self.Textures[Number - 1];
+end;
+
+function TAvatarList.GetIcon(Player, Number, Color: integer): TTexture;
+begin
+  Inc(Player);
+  if (Number = 0) or not Self.Transparent[Number - 1] then
+  begin
+    if Self.IconTextures[Player].TexNum <> 0 then
+      UTexture.Texture.UnLoadTexture(Self.IconTextures[Player]);
+    Self.IconNumbers[Player] := 0;
+    if Number = 0 then
+      Exit(Self.AvatarPlayerNoTextures[Player]);
+    Exit(Self.Textures[Number - 1]);
+  end;
+
+  if (Self.IconTextures[Player].TexNum = 0) or (Self.IconNumbers[Player] <> Number) or
+    (Self.IconColors[Player] <> Color) then
+  begin
+    if Self.IconTextures[Player].TexNum <> 0 then
+      UTexture.Texture.UnLoadTexture(Self.IconTextures[Player]);
+    Self.IconTextures[Player] := Self.CreateTexture(Number, Color);
+    Self.IconNumbers[Player] := Number;
+    Self.IconColors[Player] := Color;
+  end;
+  Result := Self.IconTextures[Player];
+end;
+
+function TAvatarList.AddPhoto(Photo: PSDL_Surface): integer;
+var
+  Image: PSDL_Surface;
+  Number: integer;
+begin
+  Result := 0;
+  Image := UAvatarFiles.SquareImage(Photo, AVATAR_SIZE);
+  if Image = nil then
+    Exit;
+  Number := Self.Count() + 1;
+  try
+    Self.SetCount(Number);
+    Self.Files[Number - 1] := Self.GetFile(0);
+    Self.Images[Number - 1] := Image;
+    Self.Transparent[Number - 1] := UAvatarFiles.IsTransparent(Image);
+    Self.TextureColors[Number - 1] := 0;
+    Self.Textures[Number - 1] := Self.CreateTexture(Number, 0);
+    if Self.Textures[Number - 1].TexNum <> 0 then
+      Exit(Number);
+  except
+    on E: Exception do // not enough memory
+      Log.LogError(E.Message, 'TAvatarList.AddPhoto');
+  end;
+  SDL_FreeSurface(Image);
+  Self.SetCount(Number - 1);
+end;
+
+function TAvatarList.SavePhoto(Number: integer; const Data: TBytes): boolean;
+var
+  Avatar: TAvatarFile;
+begin
+  Result := UAvatarFiles.SavePhoto(UPathUtils.UserAvatarsPath, Data, Now(), Avatar);
+  if Result then
+    Self.Files[Number - 1] := Avatar;
+end;
+
+procedure TAvatarList.Remove(Number: integer);
+var
+  I: integer;
+begin
+  SDL_FreeSurface(Self.Images[Number - 1]);
+  UTexture.Texture.UnLoadTexture(Self.Textures[Number - 1]);
+  for I := Number to High(Self.Files) do
+  begin
+    Self.Files[I - 1] := Self.Files[I];
+    Self.Images[I - 1] := Self.Images[I];
+    Self.Textures[I - 1] := Self.Textures[I];
+    Self.Transparent[I - 1] := Self.Transparent[I];
+    Self.TextureColors[I - 1] := Self.TextureColors[I];
+  end;
+  Self.SetCount(Self.Count() - 1);
+  for I := 1 to UIni.IMaxPlayerCount do //the numbers belong to other pictures now
+    Self.IconNumbers[I] := 0;
+end;
+
+function TAvatarList.Find(const Avatar: TAvatarFile): integer;
+begin
+  Result := UAvatarFiles.FindAvatar(Self.Files, Avatar.Name, Avatar.MD5, Avatar.Shared);
 end;
 
 function TAvatarList.GetSaved(Player: integer): integer;
 begin
-  Result := UAvatarFiles.FindAvatar(Self.Files, UIni.Ini.PlayerAvatarFile[Player], UIni.Ini.PlayerAvatar[Player],
-    UIni.Ini.PlayerAvatarShared[Player]);
+  Result := Self.Find(Self.GetSavedFile(Player));
 end;
 
 function TAvatarList.GetPlayers(): TAvatarPlayerTextures;

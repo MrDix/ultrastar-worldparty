@@ -40,6 +40,7 @@ uses
   UIni,
   UMusic,
   UNote,
+  UScreenPhoto,
   UScreenScore,
   UScreenSingController,
   ULog,
@@ -58,6 +59,8 @@ type
       SingButtonPressed: boolean; //only change the screen with click on sing button
       SingButton: integer;
       ExitButton: integer;
+      PhotoButton: integer;
+      DeletePictureButton: integer;
       CountIndex:   integer;
       PlayerIndex:  integer;
       ColorIndex:   integer;
@@ -83,14 +86,18 @@ type
       APlayerColor: array of integer;
 
       PlayerAvatarButton: array of integer; // carousel: the logo and the own pictures
+      SpareAvatarButtons: array of integer; // of deleted pictures, used again for the next one
+      Photo: TScreenPhoto; // dialog, draws and gets all input while it is visible
     public
       OpenedInOptions: boolean;
 
       constructor Create; override;
+      destructor Destroy; override;
       function ParseInput(PressedKey: cardinal; CharCode: UCS4Char; PressedDown: boolean): boolean; override;
       function ParseMouse(MouseButton: integer; BtnDown: boolean; X, Y: integer): boolean; override;
 
       procedure OnShow; override;
+      procedure OnHide; override;
       function Draw: boolean; override;
 
       procedure SetAnimationProgress(Progress: real); override;
@@ -107,12 +114,28 @@ type
       procedure ChangeSelectPlayerPosition(Player: integer);
 
       procedure GenerateAvatars();
+      procedure TakePhoto();
+      function KeepPhoto(Image: PSDL_Surface): boolean;
+      function IsPictureSelected(): boolean;
+      procedure AskDeletePicture();
+      procedure DeletePicture();
+      procedure RefreshPhotoButtons();
+      procedure DrawSelection();
       procedure SetPlayerAvatar(Player: integer);
-      procedure SavePlayers();
+      function SavePlayers(): boolean;
+      procedure SavePictures();
   end;
 
 const
   PlayerColors: array[0..16] of UTF8String = ('Blue', 'Red', 'Green', 'Yellow', 'Magenta', 'Orange', 'Pink',  'Violet', 'Brown', 'Gray', 'DarkBlue', 'Sky', 'Cyan', 'Flame', 'Orchid', 'Harlequin', 'GreenYellow');
+
+  // numbers of the interactions
+  iaPlayer = 1;
+  iaAvatar = 5;
+  iaPhoto = 6;
+  iaDeletePicture = 7;
+  iaExit = 8;
+  iaSing = 9;
 
 implementation
 
@@ -121,10 +144,13 @@ uses
   UAvatarFiles,
   UAvatars,
   UCommon,
+  UDrawTexture,
   UGraphic,
   ULanguage,
   UMenuButton,
   UPath,
+  UPathUtils,
+  UPhotoCamera,
   USkins,
   USongs,
   UTime,
@@ -134,18 +160,21 @@ function TScreenPlayerSelector.ParseMouse(MouseButton: integer; BtnDown: boolean
 var
   I, Front: integer;
 begin
+  if Self.Photo.Visible then
+    Exit(Self.Photo.ParseMouse(MouseButton, BtnDown, X, Y));
+
   Result := true;
   if BtnDown then
     case MouseButton of
       SDL_BUTTON_LEFT: //only change the screen if sing button is clicked
-        Self.SingButtonPressed := Self.Interaction in [6, 7];
+        Self.SingButtonPressed := Self.Interaction in [iaPhoto..iaSing];
       SDL_BUTTON_MIDDLE:
         begin
           Result := Self.ParseInput(SDLK_RETURN, 0, true);
           Exit();
         end;
       SDL_BUTTON_WHEELDOWN, SDL_BUTTON_WHEELUP: //rotate profile or avatar
-        if Self.Interaction in [1, 5] then
+        if Self.Interaction in [iaPlayer, iaAvatar] then
         begin
           Self.ParseInput(IfThen(MouseButton = SDL_BUTTON_WHEELDOWN, SDLK_RIGHT, SDLK_LEFT), 0, true);
           Exit();
@@ -154,6 +183,8 @@ begin
 
   Result := inherited ParseMouse(MouseButton, BtnDown, X, Y);
   Self.SingButtonPressed := true; //the return key works again after a click
+  if Self.Photo.Visible then
+    Exit();
   Self.TransferMouseCords(X, Y);
   for I := 0 to UIni.IMaxPlayerCount - 1 do //on click change to selected player settings or on mouse hover set the focus
     if
@@ -193,6 +224,9 @@ end;
 
 function TScreenPlayerSelector.ParseInput(PressedKey: cardinal; CharCode: UCS4Char; PressedDown: boolean): boolean;
 begin
+  if Self.Photo.Visible then
+    Exit(Self.Photo.ParseInput(PressedKey, CharCode, PressedDown));
+
   Result := true;
   if (PressedDown) then
   begin // Key Down
@@ -240,13 +274,29 @@ begin
           if not Self.SingButtonPressed then
             Exit();
 
+          //these two save nothing before the photo is kept or deleted
+          if Self.SelInteraction = iaPhoto then
+          begin
+            Self.TakePhoto();
+            Exit();
+          end
+          else if Self.SelInteraction = iaDeletePicture then
+          begin
+            Self.AskDeletePicture();
+            Exit();
+          end;
+
           Self.SavePlayers();
-          if Self.SelInteraction in [6, 7] then
+          if Self.SelInteraction in [iaExit, iaSing] then
             if Self.OpenedInOptions then
               Self.FadeTo(@UGraphic.ScreenOptions, UMusic.SoundLib.Back)
             else
               Self.FadeTo(@UGraphic.ScreenSing);
         end;
+
+      SDLK_DELETE:
+        if Self.SelInteraction in [iaAvatar..iaDeletePicture] then
+          Self.AskDeletePicture();
 
       // Up and Down could be done at the same time,
       // but I don't want to declare variables inside
@@ -353,7 +403,8 @@ begin
   end;
 end;
 
-procedure TScreenPlayerSelector.SavePlayers();
+{ false if the settings are only valid until the end of the game }
+function TScreenPlayerSelector.SavePlayers(): boolean;
 var
   I: integer;
   Avatar: UAvatarFiles.TAvatarFile;
@@ -373,19 +424,46 @@ begin
   for I := 0 to StrToInt(UIni.IPlayers[Self.CountIndex]) - 1 do
     Self.Colors[I] := Self.Num[I];
 
-  UIni.Ini.SavePlayers(Self.CountIndex, Self.PlayerNames, Self.Colors, Self.PlayerLevel, Avatars, AvatarFiles, AvatarShared);
+  Result := UIni.Ini.SavePlayers(Self.CountIndex, Self.PlayerNames, Self.Colors, Self.PlayerLevel, Avatars, AvatarFiles, AvatarShared);
   UAvatars.GetAvatarsList().LoadConfig();
 end;
 
+{ after a photo was kept or a picture was deleted }
+procedure TScreenPlayerSelector.SavePictures();
+begin
+  if not Self.SavePlayers() then
+    UGraphic.ScreenPopupError.ShowPopup(ULanguage.Language.Translate('SING_PLAYER_AVATAR_NOT_REMEMBERED'));
+end;
+
+{ creates or updates the carousel }
 procedure TScreenPlayerSelector.GenerateAvatars();
 var
-  I: integer;
+  I, Old, Spare, Current: integer;
 begin
+  Current := Self.SelInteraction; //changed by AddButton
+  Old := Length(Self.PlayerAvatarButton);
+  for I := UAvatars.GetAvatarsList().Count() + 1 to Old - 1 do
+  begin
+    Self.Button[Self.PlayerAvatarButton[I]].Visible := false;
+    SetLength(Self.SpareAvatarButtons, Length(Self.SpareAvatarButtons) + 1);
+    Self.SpareAvatarButtons[High(Self.SpareAvatarButtons)] := Self.PlayerAvatarButton[I];
+  end;
+
   SetLength(Self.PlayerAvatarButton, UAvatars.GetAvatarsList().Count() + 1);
   for I := 0 to High(Self.PlayerAvatarButton) do
   begin
-    Self.PlayerAvatarButton[I] := Self.AddButton(UThemes.Theme.PlayerSelector.PlayerAvatar);
-    Self.Button[Self.PlayerAvatarButton[I]].Texture := UAvatars.GetAvatarsList().GetTexture(I);
+    if I >= Old then
+    begin
+      Spare := High(Self.SpareAvatarButtons);
+      if Spare >= 0 then
+      begin
+        Self.PlayerAvatarButton[I] := Self.SpareAvatarButtons[Spare];
+        SetLength(Self.SpareAvatarButtons, Spare);
+      end
+      else
+        Self.PlayerAvatarButton[I] := Self.AddButton(UThemes.Theme.PlayerSelector.PlayerAvatar);
+    end;
+    Self.Button[Self.PlayerAvatarButton[I]].Texture := UAvatars.GetAvatarsList().GetTexture(I, Self.Num[Self.PlayerIndex]);
     Self.Button[Self.PlayerAvatarButton[I]].Selectable := false;
     Self.Button[Self.PlayerAvatarButton[I]].Selected := false;
     Self.Button[Self.PlayerAvatarButton[I]].Visible := false;
@@ -393,6 +471,113 @@ begin
 
   //without own pictures there is nothing to choose
   Self.Button[Self.PlayerAvatar].Visible := UAvatars.GetAvatarsList().Count() > 0;
+  Self.Interaction := Current;
+end;
+
+procedure TScreenPlayerSelector.TakePhoto();
+begin
+  if not UAvatarFiles.CanSavePhoto(UPathUtils.UserAvatarsPath) then //do not switch on the webcam for nothing
+    UGraphic.ScreenPopupError.ShowPopup(ULanguage.Language.Translate('SING_PLAYER_PHOTO_NOT_SAVED'))
+  else
+    Self.Photo.Open(Self.PlayerNames[Self.PlayerIndex], UThemes.GetPlayerColor(Self.Num[Self.PlayerIndex]), @Self.KeepPhoto);
+end;
+
+{ The photo becomes the picture of the current player. The file is written when
+  everything else is ready, so a complete photo never has to be removed. After a
+  write error an empty file can be left, the game does not offer it }
+function TScreenPlayerSelector.KeepPhoto(Image: PSDL_Surface): boolean;
+var
+  Data: TBytes;
+  Number: integer;
+begin
+  Result := false;
+  Data := UAvatarFiles.EncodePhoto(Image);
+  if Data = nil then
+    Exit;
+  Number := UAvatars.GetAvatarsList().AddPhoto(Image);
+  if Number = 0 then
+  begin
+    ULog.Log.LogError('Cannot use the new photo', 'TScreenPlayerSelector');
+    Exit;
+  end;
+  Self.GenerateAvatars();
+  if not UAvatars.GetAvatarsList().SavePhoto(Number, Data) then
+  begin
+    UAvatars.GetAvatarsList().Remove(Number);
+    Self.GenerateAvatars();
+    Self.RefreshProfile();
+    Exit;
+  end;
+  Self.ChooseAvatar(Number);
+  Self.RefreshProfile();
+  Self.SavePictures();
+  Result := true;
+end;
+
+{ whether the current player has a picture. The logo cannot be deleted }
+function TScreenPlayerSelector.IsPictureSelected(): boolean;
+begin
+  Result := Self.PlayerAvatars[Self.PlayerIndex] > 0;
+end;
+
+procedure OnDeletePicture(Value: boolean; Data: Pointer);
+begin
+  if Value then
+    UGraphic.ScreenPlayerSelector.DeletePicture();
+end;
+
+procedure TScreenPlayerSelector.AskDeletePicture();
+begin
+  if Self.IsPictureSelected() then
+    UGraphic.ScreenPopupCheck.ShowPopup('SING_PLAYER_AVATAR_DELETE_ASK', @OnDeletePicture, nil, false);
+end;
+
+{ the file is only moved. All players with this picture get the logo }
+procedure TScreenPlayerSelector.DeletePicture();
+var
+  Number, I: integer;
+  Pictures: array [0..UIni.IMaxPlayerCount-1] of UAvatarFiles.TAvatarFile;
+begin
+  if not Self.IsPictureSelected() then
+    Exit;
+  Number := Self.PlayerAvatars[Self.PlayerIndex];
+  if not UAvatarFiles.MoveToDeleted([UPathUtils.UserAvatarsPath, UPathUtils.AvatarsPath], UAvatars.GetAvatarsList().GetFile(Number)) then
+  begin
+    //another program has changed something, so the list may be wrong
+    for I := 0 to UIni.IMaxPlayerCount - 1 do
+      Pictures[I] := UAvatars.GetAvatarsList().GetFile(Self.PlayerAvatars[I]);
+    UAvatars.GetAvatarsList().Reload();
+    for I := 0 to UIni.IMaxPlayerCount - 1 do
+      Self.PlayerAvatars[I] := UAvatars.GetAvatarsList().Find(Pictures[I]);
+    Self.GenerateAvatars();
+    Self.RefreshPlayers();
+    UGraphic.ScreenPopupError.ShowPopup(ULanguage.Language.Translate('SING_PLAYER_AVATAR_NOT_DELETED'));
+    Exit;
+  end;
+
+  UAvatars.GetAvatarsList().Remove(Number);
+  for I := 0 to UIni.IMaxPlayerCount - 1 do
+    if Self.PlayerAvatars[I] = Number then
+    begin
+      Self.PlayerAvatars[I] := 0;
+      Self.AvatarChosen[I] := true;
+    end
+    else if Self.PlayerAvatars[I] > Number then
+      Dec(Self.PlayerAvatars[I]);
+  Self.GenerateAvatars();
+  Self.RefreshPlayers();
+  Self.SavePictures();
+end;
+
+procedure TScreenPlayerSelector.RefreshPhotoButtons();
+begin
+  Self.Button[Self.PhotoButton].Visible := UPhotoCamera.CameraSupported();
+  Self.Button[Self.DeletePictureButton].Visible := Self.IsPictureSelected();
+  if (Self.SelInteraction = iaDeletePicture) and not Self.Button[Self.DeletePictureButton].Visible then
+    if Self.Button[Self.PhotoButton].Visible then
+      Self.Interaction := iaPhoto
+    else
+      Self.Interaction := iaPlayer;
 end;
 
 procedure TScreenPlayerSelector.ChangeSelectPlayerPosition(Player: integer);
@@ -456,6 +641,8 @@ var
 begin
   // no-avatar for current player
   Self.Button[Self.PlayerAvatarButton[0]].Texture.TexNum := UAvatars.GetAvatarsList().GetPlayersNo()[PlayerIndex + 1].TexNum;
+
+  Self.RefreshPhotoButtons();
 
   Button[PlayerName].Text[0].Text := PlayerNames[PlayerIndex];
 
@@ -537,20 +724,27 @@ begin
 
 end;
 
+{ background of a field with white text: the color with this intensity, but not
+  brighter than MaxLuma, for example with yellow }
+function FieldColor(const Color: TRGB; Intensity, MaxLuma: real): TRGB;
+begin
+  Intensity := Min(Intensity, MaxLuma / Max(0.01, 0.299 * Color.R + 0.587 * Color.G + 0.114 * Color.B));
+  Result.R := Color.R * Intensity;
+  Result.G := Color.G * Intensity;
+  Result.B := Color.B * Intensity;
+end;
+
 procedure TScreenPlayerSelector.PlayerColorButton(K: integer);
 var
+  I: integer;
   Col, DesCol: TRGB;
 begin
 
-  Col := GetPlayerLightColor(K);
+  Col := FieldColor(GetPlayerColor(K), 1, 0.62);
 
   Button[PlayerName].SelectColR:= Col.R;
   Button[PlayerName].SelectColG:= Col.G;
   Button[PlayerName].SelectColB:= Col.B;
-
-  Button[PlayerAvatar].SelectColR:= Col.R;
-  Button[PlayerAvatar].SelectColG:= Col.G;
-  Button[PlayerAvatar].SelectColB:= Col.B;
 
   SelectsS[PlayerColor].SBGColR:= Col.R;
   SelectsS[PlayerColor].SBGColG:= Col.G;
@@ -566,21 +760,23 @@ begin
   Statics[PlayerCurrent[PlayerIndex]].Texture.ColG := DesCol.G;
   Statics[PlayerCurrent[PlayerIndex]].Texture.ColB := DesCol.B;
 
-  Button[PlayerName].DeselectColR:= DesCol.R;
-  Button[PlayerName].DeselectColG:= DesCol.G;
-  Button[PlayerName].DeselectColB:= DesCol.B;
-
   Button[PlayerAvatar].DeselectColR:= DesCol.R;
   Button[PlayerAvatar].DeselectColG:= DesCol.G;
   Button[PlayerAvatar].DeselectColB:= DesCol.B;
 
-  SelectsS[PlayerColor].SBGDColR := DesCol.R;
-  SelectsS[PlayerColor].SBGDColG:= DesCol.G;
-  SelectsS[PlayerColor].SBGDColB:= DesCol.B;
+  Col := FieldColor(DesCol, 0.7, 0.45);
 
-  SelectsS[PlayerSelectLevel].SBGDColR := DesCol.R;
-  SelectsS[PlayerSelectLevel].SBGDColG:= DesCol.G;
-  SelectsS[PlayerSelectLevel].SBGDColB:= DesCol.B;
+  Button[PlayerName].DeselectColR:= Col.R;
+  Button[PlayerName].DeselectColG:= Col.G;
+  Button[PlayerName].DeselectColB:= Col.B;
+
+  SelectsS[PlayerColor].SBGDColR := Col.R;
+  SelectsS[PlayerColor].SBGDColG:= Col.G;
+  SelectsS[PlayerColor].SBGDColB:= Col.B;
+
+  SelectsS[PlayerSelectLevel].SBGDColR := Col.R;
+  SelectsS[PlayerSelectLevel].SBGDColG:= Col.G;
+  SelectsS[PlayerSelectLevel].SBGDColB:= Col.B;
 
   Button[PlayerAvatarButton[0]].Texture.ColR := DesCol.R;
   Button[PlayerAvatarButton[0]].Texture.ColG := DesCol.G;
@@ -591,7 +787,14 @@ begin
     Statics[PlayerCurrentAvatar[PlayerIndex]].Texture.ColR := DesCol.R;
     Statics[PlayerCurrentAvatar[PlayerIndex]].Texture.ColG := DesCol.G;
     Statics[PlayerCurrentAvatar[PlayerIndex]].Texture.ColB := DesCol.B;
-  end;
+  end
+  else
+    Self.Statics[Self.PlayerCurrentAvatar[Self.PlayerIndex]].Texture.TexNum :=
+      UAvatars.GetAvatarsList().GetIcon(Self.PlayerIndex, Self.PlayerAvatars[Self.PlayerIndex], K).TexNum;
+
+  //the color is behind the pictures that were cut out
+  for I := 1 to High(Self.PlayerAvatarButton) do
+    Self.Button[Self.PlayerAvatarButton[I]].Texture.TexNum := UAvatars.GetAvatarsList().GetTexture(I, K).TexNum;
 
   SelectsS[PlayerColor].SetSelect(false);
   SelectsS[PlayerSelectLevel].SetSelect(false);
@@ -625,8 +828,12 @@ begin
   Self.PlayerColor := AddSelectSlide(UThemes.Theme.PlayerSelector.SelectPlayerColor, Self.ColorIndex, PlayerColors, 'OPTION_VALUE_');
   Self.PlayerSelectLevel := Self.AddSelectSlide(UThemes.Theme.PlayerSelector.SelectPlayerLevel, Self.LevelIndex, UIni.IDifficulty, 'OPTION_VALUE_');
   Self.PlayerAvatar := Self.AddButton(UThemes.Theme.PlayerSelector.PlayerButtonAvatar);
+  Self.PhotoButton := Self.AddButton(UThemes.Theme.PlayerSelector.PhotoButton);
+  Self.DeletePictureButton := Self.AddButton(UThemes.Theme.PlayerSelector.DeletePictureButton);
   Self.ExitButton := Self.AddButton(UThemes.Theme.PlayerSelector.ExitButton);
   Self.SingButton := Self.AddButton(UThemes.Theme.PlayerSelector.SingButton);
+
+  Self.Photo := TScreenPhoto.Create();
 
   isScrolling := false;
   GenerateAvatars();
@@ -637,22 +844,25 @@ begin
   Interaction := 0;
 end;
 
+destructor TScreenPlayerSelector.Destroy;
+begin
+  FreeAndNil(Self.Photo); //switches the webcam off
+  inherited Destroy;
+end;
+
 procedure TScreenPlayerSelector.SetPlayerAvatar(Player: integer);
 var
   Col: TRGB;
 begin
+  Self.Statics[Self.PlayerCurrentAvatar[Player]].Texture := UAvatars.GetAvatarsList().GetIcon(Player, Self.PlayerAvatars[Player], Self.Num[Player]);
   if (PlayerAvatars[Player] = 0) then
   begin
-    Statics[PlayerCurrentAvatar[Player]].Texture := UAvatars.GetAvatarsList().GetPlayersNo()[Player + 1];
-
     Col := GetPlayerColor(Num[Player]);
 
     Statics[PlayerCurrentAvatar[Player]].Texture.ColR := Col.R;
     Statics[PlayerCurrentAvatar[Player]].Texture.ColG := Col.G;
     Statics[PlayerCurrentAvatar[Player]].Texture.ColB := Col.B;
-  end
-  else
-    Statics[PlayerCurrentAvatar[Player]].Texture := UAvatars.GetAvatarsList().GetTexture(PlayerAvatars[Player]);
+  end;
 
   Self.Statics[Self.PlayerCurrentAvatar[Player]].Texture.X := UThemes.Theme.PlayerSelector.PlayerSelectAvatar[Player].X;
   Self.Statics[Self.PlayerCurrentAvatar[Player]].Texture.Y := UThemes.Theme.PlayerSelector.PlayerSelectAvatar[Player].Y;
@@ -706,6 +916,12 @@ begin
   isScrolling := false;
 
   Interaction := 0;
+end;
+
+procedure TScreenPlayerSelector.OnHide;
+begin
+  inherited;
+  Self.Photo.Close();
 end;
 
 procedure TScreenPlayerSelector.SetAvatarScroll;
@@ -779,6 +995,7 @@ begin
   Self.AvatarTarget := Target;
   Self.PlayerAvatars[Self.PlayerIndex] := Self.AvatarTarget;
   Self.SetPlayerAvatar(Self.PlayerIndex);
+  Self.RefreshPhotoButtons();
 end;
 
 { the player has selected a picture or the logo }
@@ -790,17 +1007,46 @@ begin
   Self.AvatarChosen[Self.PlayerIndex] := true;
 end;
 
+{ a white frame around the selected element. The own pictures have a frame that
+  becomes white }
+procedure TScreenPlayerSelector.DrawSelection();
+const
+  LINE_X = 1.5;
+  LINE_Y = 2;
+var
+  X, Y, W, H: real;
+begin
+  with Self.Interactions[Self.SelInteraction] do
+    if Typ = iSelectS then
+    begin
+      X := Self.SelectsS[Num].TextureSBG.X;
+      Y := Self.SelectsS[Num].TextureSBG.Y;
+      W := Self.SelectsS[Num].TextureSBG.W;
+      H := Self.SelectsS[Num].TextureSBG.H;
+    end
+    else if (Typ = iButton) and (Num <> Self.PlayerAvatar) and Self.Button[Num].Visible then
+    begin
+      X := Self.Button[Num].X;
+      Y := Self.Button[Num].Y;
+      W := Self.Button[Num].W;
+      H := Self.Button[Num].H;
+    end
+    else
+      Exit;
+
+  glDisable(GL_TEXTURE_2D);
+  UDrawTexture.DrawQuad(X - LINE_X, Y - LINE_Y, W + 2 * LINE_X, LINE_Y, 1, 1, 1);
+  UDrawTexture.DrawQuad(X - LINE_X, Y + H, W + 2 * LINE_X, LINE_Y, 1, 1, 1);
+  UDrawTexture.DrawQuad(X - LINE_X, Y, LINE_X, H, 1, 1, 1);
+  UDrawTexture.DrawQuad(X + W, Y, LINE_X, H, 1, 1, 1);
+end;
+
 function TScreenPlayerSelector.Draw: boolean;
 var
   dx: real;
   dt: real;
   I: integer;
 begin
-  //inherited Draw;
-  //heres a little Hack, that causes the Statics
-  //are Drawn after the Buttons because of some Blending Problems.
-  //This should cause no Problems because all Buttons on this screen
-  //Has Z Position.
   DrawBG;
 
   if isScrolling then
@@ -825,22 +1071,24 @@ begin
   // set current name = name in list
   Text[PlayerCurrentText[PlayerIndex]].Text := Button[PlayerName].Text[0].Text;
 
-  //Instead of Draw FG Procedure:
-  //We draw Buttons for our own
-  for I := 0 to Length(Button) - 1 do
-    Button[I].Draw;
+  //The panel of the theme comes first. It is half transparent and would make
+  //everything behind it pale. The pictures and frames of the players come after
+  //the button that marks the current one.
+  for I := 0 to Self.PlayerCurrentAvatar[0] - 1 do
+    Self.Statics[I].Draw;
+  for I := 0 to High(Self.Button) do
+    Self.Button[I].Draw;
+  for I := 0 to High(Self.SelectsS) do
+    Self.SelectsS[I].Draw;
+  for I := Self.PlayerCurrentAvatar[0] to High(Self.Statics) do
+    Self.Statics[I].Draw;
+  for I := 0 to High(Self.Text) do
+    Self.Text[I].Draw;
 
-  // SelectsS
-  for I := 0 to Length(SelectsS) - 1 do
-    SelectsS[I].Draw;
-
-  // Statics
-  for I := 0 to Length(Statics) - 1 do
-    Statics[I].Draw;
-
-  // and texts
-  for I := 0 to Length(Text) - 1 do
-    Text[I].Draw;
+  if Self.Photo.Visible then
+    Self.Photo.Draw()
+  else
+    Self.DrawSelection();
 
   Result := true;
 end;

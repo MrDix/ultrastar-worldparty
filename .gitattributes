@@ -7,3 +7,4 @@
 install text eol=lf
 *.ac3 binary
 *.nut binary
+*.wpn binary

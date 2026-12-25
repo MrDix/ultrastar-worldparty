@@ -41,6 +41,7 @@ type
   TWebcam = class
     private
       Enabled: boolean;
+      Refused: boolean; // by the last Restart, because of the thread of a photo
       CurrentFrame: PIplImage;
       LastFrame: PIplImage;
       Mutex: PSDL_Mutex;
@@ -54,6 +55,8 @@ type
       destructor Destroy(); override;
       procedure Release;
       procedure Restart;
+      { translation key of the message if Restart did not open the webcam }
+      function GetProblem(): string;
       procedure GetWebcamFrame();
       function FrameEffect(Nr_Effect: integer; Frame: PIplImage): PIplImage;
       function FrameAdjust(Frame: PIplImage): PIplImage;
@@ -68,7 +71,8 @@ uses
   opencv_core,
   opencv_imgproc,
   UCommon,
-  UIni;
+  UIni,
+  UPhotoCamera;
 
 constructor TWebcam.Create;
 begin
@@ -99,6 +103,10 @@ var
   X, Y: integer;
 begin
   Self.Release();
+  // the thread of a photo may still wait for a driver that does not answer
+  Self.Refused := UPhotoCamera.CameraBusy();
+  if Self.Refused then
+    Exit;
   if (UIni.Ini.WebCamID <> 0) and Assigned(cvCreateCameraCapture) then
     try
       Self.Capture := cvCreateCameraCapture(UIni.Ini.WebCamID - 1);
@@ -113,6 +121,14 @@ begin
     except
       Self.Enabled := false;
     end;
+end;
+
+function TWebcam.GetProblem(): string;
+begin
+  if Self.Refused then // not the current state, the thread may have ended since then
+    Result := 'SING_OPTIONS_WEBCAM_BUSY'
+  else
+    Result := 'SING_OPTIONS_WEBCAM_NO_WEBCAM';
 end;
 
 class function TWebcam.CaptureThread(Data: Pointer): integer; cdecl; static;

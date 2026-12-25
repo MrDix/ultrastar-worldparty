@@ -94,10 +94,10 @@ theirs. With colored microphones, use the same colors in the game:
 2. In the profiles, select this player and choose the color of the microphone.
    Two players cannot have the same color.
 
-A player can have an own picture instead of the logo. Put JPG or PNG files
-into the folder `avatars` (see the table above) and start the game again. The
-pictures then appear in the profile, after the player logo, which is always
-the first choice:
+A player can have an own picture instead of the logo: a photo of the webcam
+(see below), or JPG and PNG files that you put into the folder `avatars` (see
+the table above) before the start of the game. The pictures appear in the
+profile, after the player logo, which is always the first choice:
 
 - Left and right (or the mouse wheel, or a click) select the logo or a
   picture. The key R picks one of your pictures at random.
@@ -108,6 +108,15 @@ the first choice:
   missing gets the logo, and the picture again when the file is back. Only the
   selection of another picture in the profile changes that (to keep the logo
   for good, select a picture and then the logo).
+- "Delete picture", or the delete key on the picture, asks first and then moves
+  the file into the folder `deleted` inside its folder `avatars`. All players
+  who used the picture get the logo. The game never shows, overwrites or empties
+  the folder `deleted`. To get a picture back, move it back to `avatars` and
+  start the game again. To delete it for good, delete it there. A picture
+  whose file was replaced in the meantime is not moved.
+  On Linux and macOS some file systems, for example network folders, cannot
+  move a file without the risk of replacing another one. There the game says
+  that it cannot delete the picture, and you can move the file yourself.
 - Do not use one `config.ini` for this and an older version by turns. The older
   one does not know the names and folders of the pictures and does not update
   them.
@@ -122,6 +131,48 @@ older removes the whole folder, own pictures included. The installer replaces
 this uninstaller first. If that is not possible, it stops without changing
 the old version.
 
+"Take photo" in the profiles takes a picture with the webcam, after a
+countdown of three seconds. The player gets it when you choose "Keep":
+
+- The preview is like a mirror. The photo itself is not mirrored, it shows the
+  player like the others see them.
+- An outline shows where head and shoulders should be. After the photo, the
+  game cuts out the person in the middle: the room and other people go away, and
+  the color of the player is behind the person. This takes less than a second on
+  a current computer. The picture always gets the current color, also if the
+  player gets another microphone later.
+- "Original" and "Cut-out" switch between the whole photo and the person. Only
+  the one that you see is saved, there is no copy of the other one. If nobody is
+  found, or if `resources/cutout/person.wpn` is missing or damaged, the game
+  offers the whole photo.
+- It works best with enough light and with nobody in front of the player.
+  Without a person in the photo the game can also cut out an object.
+- **No picture leaves the computer**, the person is cut out by the game itself
+  without any service on the internet. The photo is only saved in your folder
+  `avatars`, as `Webcam photo <date> <time>.png`, and only if you keep it. On
+  Linux and macOS only you can read the file.
+- The webcam is switched on when the dialog opens and off when it closes. If you
+  cancel while it is still being switched on, the game switches it off as soon as
+  its driver is ready. If the driver hangs then, the webcam can stay on until the
+  driver answers or the game ends, without a message, because the dialog is
+  already closed. If the webcam is already on when you close the dialog and its
+  driver does not answer, it can also stay on. The game tells you, unless it
+  has to show another error at this moment, for example that your settings
+  cannot be saved.
+- The first start of a webcam can take long, for example if a security program
+  asks whether the game may use it. The dialog waits for it until you choose
+  "Cancel".
+- The game uses the webcam that is selected in its options, or the first one
+  if the webcam is off there.
+- A new photo does not replace an older one. Old photos stay until you delete
+  them.
+- If the webcam cannot be used, check whether another program uses it and
+  whether the privacy settings of the system allow the game to use it. When
+  macOS asks for the permission, allow it and choose "Try again".
+
+Own PNG files with a transparent background get the color of the player behind
+them, too.
+
 In party mode, all singers have the logo in the color of their team, in a
 tournament in the color of their side.
 
@@ -130,6 +181,11 @@ tournament in the color of their side.
 On Linux and macOS the menu offers the first two cameras. The environment
 variable `WORLDPARTY_WEBCAM` selects another source, on Linux a device file
 such as `/dev/video4`.
+
+For tests of the photo dialog without a webcam, set `WORLDPARTY_TEST_CAMERA` to
+`picture`, `empty`, `missing`, `busy`, `slow`, `stuck`, `blocked`, `unplugged` or
+`frozen` (see `src/base/UPhotoCamera.pas`), or to the name of a JPG or PNG file
+that is used as the picture of the camera.
 
 ## Building
 
@@ -170,6 +226,14 @@ the game has written. With `--microphone` it sings into a simulated microphone
 and checks the saved score. The executable must not be in a writable folder
 with the game files (portable use), and the output folder must not exist yet.
 `tests/make_test_song.py` only creates the song.
+
+### Network for the photos
+
+`game/resources/cutout/person.wpn` cuts out the person in a photo. It is a
+published network (Apache 2.0, see the text files beside it) that
+`dists/convert_cutout_network.py` converted, the script has the address and the
+checksum of the original. `src/base/UNetwork.pas` calculates it without any
+library. The unit tests compare the results with the ones of the original.
 
 ### Libraries in the packages for Linux and macOS
 

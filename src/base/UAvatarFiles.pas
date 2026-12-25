@@ -37,15 +37,23 @@ interface
 
 uses
   sdl2,
+  SysUtils,
   UPath;
 
 const
   // files that are larger are no pictures of a player
+  DELETED_FOLDER = 'deleted'; // for pictures that were deleted in the game
   MAX_AVATAR_BYTES = 64 * 1024 * 1024;
   // the decoded picture has to fit into the memory of a 32 bit process
   MAX_AVATAR_PIXELS = 64 * 1000 * 1000;
 
 type
+  TFileResult = (
+    frDone,
+    frTaken, // there already is something with this name, another one may work
+    frFailed // another name would not help
+  );
+
   TAvatarFile = record
     Name: UTF8String; // without folder
     MD5: string;
@@ -82,21 +90,65 @@ function RandomAvatar(Count, Current: integer): integer;
   all entries, the logo included }
 function CarouselDistance(Entry, Entries: integer; Center: real): real;
 
+{ Reads name and MD5 of a picture. False if the file is not usable or if it was
+  part of an old version of the game }
+function ReadAvatarFile(const FileName: IPath; out Avatar: TAvatarFile): boolean;
+
+{ Whether photos can be saved in the folder, which is created if necessary }
+function CanSavePhoto(const Folder: IPath): boolean;
+{ Gives a file another name. The system does it in one step and refuses a name
+  that is taken, so a file of another program is never replaced. Fails on Unix if
+  the file system does not support this }
+function MoveToNewName(const Source, Target: IPath): TFileResult;
+{ a photo as PNG file in the memory, or nil }
+function EncodePhoto(Image: PSDL_Surface): TBytes;
+{ Saves this file in the folder and describes it. False if that is not possible.
+  An existing file is never changed. On Unix only the owner can read the photo }
+function SavePhoto(const Folder: IPath; const Data: TBytes; Time: TDateTime; out Avatar: TAvatarFile): boolean;
+{ Moves a picture, and its copy with the same name in another one of the
+  folders, into the subfolder DELETED_FOLDER of its folder. The game never reads,
+  overwrites or empties this subfolder. A file that is already gone is no error.
+  False if that is not possible, or if the file is another picture now. All files
+  are where they were then, if they can be moved back }
+function MoveToDeleted(const Folders: array of IPath; const Avatar: TAvatarFile): boolean;
+
 { size and orientation of a JPEG or PNG file, without decoding it }
 function ReadImageInfo(const FileName: IPath; out Info: TImageInfo): boolean;
 { the square in the middle of the picture, at most Size pixels wide, as
   SDL_PIXELFORMAT_ABGR8888, or nil if the file is not usable }
 function LoadAvatarImage(const FileName: IPath; Size: integer): PSDL_Surface;
-{ a copy of the picture with a frame, the color parts are 0..1 }
+{ the square in the middle of the picture, at most Size pixels wide, as
+  SDL_PIXELFORMAT_ABGR8888, or nil }
+function SquareImage(Source: PSDL_Surface; Size: integer): PSDL_Surface;
+{ whether the background, or a part of it, was cut out }
+function IsTransparent(Image: PSDL_Surface): boolean;
+{ a copy of the picture without transparency: the color is behind it, its parts
+  are 0..1 }
+function AddBackground(Image: PSDL_Surface; R, G, B: real): PSDL_Surface;
+{ the same with a frame in this color }
 function AddFrame(Image: PSDL_Surface; R, G, B: real): PSDL_Surface;
+
+{$IFDEF UNIX}
+var
+  // only for tests: MoveToNewName fails with this error of the system
+  TestMoveError: longint = 0;
+{$ENDIF}
 
 implementation
 
 uses
+  {$IFDEF MSWINDOWS}
+  Windows,
+  {$ELSE}
+  BaseUnix,
+  {$ENDIF}
+  {$IFDEF LINUX}
+  syscall,
+  {$ENDIF}
   Classes,
   Math,
-  SysUtils,
   md5,
+  SDL2_image,
   UFilesystem,
   UImage,
   ULog;
@@ -171,11 +223,37 @@ begin
   Result := MD5Print(Digest);
 end;
 
+function ReadAvatarFile(const FileName: IPath; out Avatar: TAvatarFile): boolean;
+var
+  Image: TImageInfo;
+begin
+  Result := false;
+  Avatar.Name := FileName.GetName().ToUTF8();
+  Avatar.Shared := false;
+  Avatar.AlsoShared := false;
+  Avatar.FileName := FileName;
+  if not ReadImageInfo(FileName, Image) or (Int64(Image.Width) * Image.Height > MAX_AVATAR_PIXELS) then
+  begin
+    Log.LogWarn('Not a picture or too large: "' + FileName.ToNative() + '"', 'ReadAvatarFile');
+    Exit;
+  end;
+
+  try
+    Avatar.MD5 := FileMD5(FileName);
+  except
+    on E: Exception do
+    begin
+      Log.LogWarn('Cannot read "' + FileName.ToNative() + '": ' + E.Message, 'ReadAvatarFile');
+      Exit;
+    end;
+  end;
+  Result := not IsOldAvatar(Avatar.MD5);
+end;
+
 procedure AddFolder(const Folder: IPath; Shared: boolean; var Files: TAvatarFiles);
 var
   Iterator: IFileIterator;
   Info: TFileInfo;
-  Image: TImageInfo;
   Avatar: TAvatarFile;
   Extension: string;
   First, I: integer;
@@ -191,28 +269,14 @@ begin
     if (Extension <> '.jpg') and (Extension <> '.jpeg') and (Extension <> '.png') then
       Continue;
 
-    Avatar.Name := Info.Name.ToUTF8();
-    Avatar.Shared := Shared;
-    Avatar.AlsoShared := false;
-    Avatar.FileName := Folder.Append(Info.Name);
-    if (Info.Size > MAX_AVATAR_BYTES) or not ReadImageInfo(Avatar.FileName, Image) or
-      (Int64(Image.Width) * Image.Height > MAX_AVATAR_PIXELS) then
+    if Info.Size > MAX_AVATAR_BYTES then
     begin
-      Log.LogWarn('Not a picture or too large: "' + Avatar.FileName.ToNative() + '"', 'FindAvatarFiles');
+      Log.LogWarn('Too large: "' + Folder.Append(Info.Name).ToNative() + '"', 'FindAvatarFiles');
       Continue;
     end;
-
-    try
-      Avatar.MD5 := FileMD5(Avatar.FileName);
-    except
-      on E: Exception do
-      begin
-        Log.LogWarn('Cannot read "' + Avatar.FileName.ToNative() + '": ' + E.Message, 'FindAvatarFiles');
-        Continue;
-      end;
-    end;
-    if IsOldAvatar(Avatar.MD5) then
+    if not ReadAvatarFile(Folder.Append(Info.Name), Avatar) then
       Continue;
+    Avatar.Shared := Shared;
 
     // the same file in both folders is offered once
     Known := false;
@@ -492,22 +556,14 @@ begin
   Image := Turned;
 end;
 
-function LoadAvatarImage(const FileName: IPath; Size: integer): PSDL_Surface;
+function SquareImage(Source: PSDL_Surface; Size: integer): PSDL_Surface;
 var
-  Info: TImageInfo;
-  Source, Rows: PSDL_Surface;
+  Rows: PSDL_Surface;
   Part: TSDL_Rect;
   Side, Left, Top, X, Y, SourceX, SourceY, FirstX, LastX, Count: integer;
   Sum: array[0..3] of cardinal;
   Pixel: PByte;
 begin
-  Result := nil;
-  if not ReadImageInfo(FileName, Info) or (Int64(Info.Width) * Info.Height > MAX_AVATAR_PIXELS) then
-    Exit;
-  Source := LoadImage(FileName);
-  if Source = nil then
-    Exit;
-
   Side := Min(Source^.w, Source^.h);
   Left := (Source^.w - Side) div 2;
   Top := (Source^.h - Side) div 2;
@@ -555,7 +611,6 @@ begin
         Pixel[3] := Sum[3] div cardinal(Count);
       end;
     end;
-    Turn(Result, Info.Orientation);
   end
   else if Result <> nil then
   begin
@@ -564,7 +619,415 @@ begin
   end;
   if Rows <> nil then
     SDL_FreeSurface(Rows);
+end;
+
+function LoadAvatarImage(const FileName: IPath; Size: integer): PSDL_Surface;
+var
+  Info: TImageInfo;
+  Source: PSDL_Surface;
+begin
+  Result := nil;
+  if not ReadImageInfo(FileName, Info) or (Int64(Info.Width) * Info.Height > MAX_AVATAR_PIXELS) then
+    Exit;
+  Source := LoadImage(FileName);
+  if Source = nil then
+    Exit;
+  Result := SquareImage(Source, Size);
   SDL_FreeSurface(Source);
+  if Result <> nil then
+    Turn(Result, Info.Orientation);
+end;
+
+type
+  TPNGSignature = array[0..7] of byte;
+
+const
+  // limit for the numbers behind a name
+  MAX_NAMES = 1000;
+
+{$IFDEF MSWINDOWS}
+{ the reason why a new name could not be used. The error of a folder with this
+  name is "access denied" }
+function NameResult(Error: DWORD; const FileName: IPath): TFileResult;
+begin
+  if (Error = ERROR_FILE_EXISTS) or (Error = ERROR_ALREADY_EXISTS) or FileName.IsDirectory() then
+    Result := frTaken
+  else
+    Result := frFailed;
+end;
+{$ENDIF}
+
+{ creates a file. On Unix only its owner can read it }
+function CreateNewFile(const FileName: IPath; out Handle: THandle): TFileResult;
+begin
+  Result := frDone;
+  {$IFDEF MSWINDOWS}
+  Handle := CreateFileW(PWideChar(FileName.ToWide()), GENERIC_WRITE, 0, nil, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, 0);
+  if Handle = INVALID_HANDLE_VALUE then
+    Result := NameResult(GetLastError(), FileName);
+  {$ELSE}
+  Handle := fpOpen(FileName.ToNative(), O_WRONLY or O_CREAT or O_EXCL, &600);
+  if Handle < 0 then
+    if fpGetErrno() = ESysEEXIST then
+      Result := frTaken
+    else
+      Result := frFailed;
+  {$ENDIF}
+end;
+
+{$IFDEF UNIX}
+{$IFDEF DARWIN}
+function renamex_np(Source, Target: PChar; Flags: cuint): cint; cdecl; external 'c' name 'renamex_np';
+{$ENDIF}
+
+{ Renames a file if the new name is free, in one step. Returns 0 or the error of
+  the system. File systems without this function answer EINVAL or ENOTSUP }
+function RenameIfFree(const Source, Target: RawByteString): cint;
+{$IF DEFINED(DARWIN)}
+const
+  RENAME_EXCL = 4;
+begin
+  Result := 0;
+  if renamex_np(PChar(Source), PChar(Target), RENAME_EXCL) <> 0 then
+    Result := fpGetErrno();
+end;
+{$ELSEIF DEFINED(LINUX) AND (DEFINED(CPUX86_64) OR DEFINED(CPUI386) OR DEFINED(CPUARM) OR DEFINED(CPUAARCH64))}
+const
+  // renameat2 as system call, as older C libraries do not have it
+  SYS_RENAMEAT2 = {$IF DEFINED(CPUX86_64)}316{$ELSEIF DEFINED(CPUI386)}353{$ELSEIF DEFINED(CPUARM)}382{$ELSE}276{$ENDIF};
+  CURRENT_FOLDER = -100; // AT_FDCWD
+  RENAME_NOREPLACE = 1;
+begin
+  Result := 0;
+  if do_syscall(SYS_RENAMEAT2, TSysParam(CURRENT_FOLDER), TSysParam(PChar(Source)),
+    TSysParam(CURRENT_FOLDER), TSysParam(PChar(Target)), RENAME_NOREPLACE) <> 0 then
+    Result := fpGetErrno();
+end;
+{$ELSE}
+begin
+  Result := ESysENOSYS;
+end;
+{$ENDIF}
+{$ENDIF}
+
+function MoveToNewName(const Source, Target: IPath): TFileResult;
+{$IFDEF UNIX}
+var
+  Error: cint;
+{$ENDIF}
+begin
+  Result := frDone;
+  {$IFDEF MSWINDOWS}
+  if not MoveFileW(PWideChar(Source.ToWide()), PWideChar(Target.ToWide())) then // never replaces a file
+    Result := NameResult(GetLastError(), Target);
+  {$ELSE}
+  Error := TestMoveError;
+  if Error = 0 then
+    Error := RenameIfFree(Source.ToNative(), Target.ToNative());
+  if Error = ESysEEXIST then
+    Result := frTaken
+  else if Error <> 0 then
+  begin
+    // There is no other way without the risk to replace or delete a file that
+    // another program puts there at the same time
+    Log.LogWarn('"' + Source.ToNative() + '" cannot become "' + Target.ToNative() + '": ' +
+      SysErrorMessage(Error) + ' (' + IntToStr(Error) + ')', 'MoveToNewName');
+    Result := frFailed;
+  end;
+  {$ENDIF}
+end;
+
+{ the name of a file, with a number behind it from the second one on }
+function NumberedName(const Stem, Extension: UTF8String; Number: integer): UTF8String;
+begin
+  Result := Stem;
+  if Number > 1 then
+    Result := Result + ' (' + IntToStr(Number) + ')';
+  Result := Result + Extension;
+end;
+
+function CanSavePhoto(const Folder: IPath): boolean;
+{$IFDEF MSWINDOWS}
+const
+  DELETE_ACCESS = $00010000; // DELETE in the documentation of Windows
+var
+  Handle: THandle;
+{$ENDIF}
+begin
+  Result := false;
+  if (Folder = nil) or Folder.IsUnset() then
+    Exit;
+  Folder.CreateDirectory(true); // if it was deleted since the game was started
+  {$IFDEF MSWINDOWS}
+  // A read-only folder can be writable, and access rights are not visible in its
+  // attributes. The system removes this file with the handle.
+  Handle := CreateFileW(PWideChar(Folder.Append('Webcam photo test ' + IntToStr(GetCurrentProcessId()) + '.tmp').ToWide()),
+    GENERIC_WRITE or DELETE_ACCESS, 0, nil, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY or FILE_FLAG_DELETE_ON_CLOSE, 0);
+  Result := Handle <> INVALID_HANDLE_VALUE;
+  if Result then
+    CloseHandle(Handle);
+  {$ELSE}
+  Result := Folder.IsDirectory() and (fpAccess(Folder.ToNative(), W_OK or X_OK) = 0);
+  {$ENDIF}
+end;
+
+{ The picture as PNG file in the memory, empty if this is not possible. Raises an
+  exception if there is not enough memory }
+function EncodePNG(Image: PSDL_Surface): TBytes;
+var
+  Target: PSDL_RWops;
+  Loaded, Converted: PSDL_Surface;
+  Size: Int64;
+  Y: integer;
+  Good: boolean;
+begin
+  // more than the picture needs without any compression
+  SetLength(Result, Image^.w * Image^.h * 5 + 65536);
+  Target := SDL_RWFromMem(@Result[0], Length(Result));
+  if Target = nil then
+    Exit(nil);
+  try
+    Good := IMG_SavePNG_RW(Image, Target, 0) = 0;
+    Size := SDL_RWtell(Target);
+  finally
+    SDL_RWclose(Target);
+  end;
+  if not Good or (Size <= SizeOf(TPNGSignature)) or (Size >= Length(Result)) then
+    Exit(nil);
+  SetLength(Result, Size);
+
+  // not every version of the library reports all errors
+  Good := false;
+  Loaded := nil;
+  Converted := nil;
+  try
+    Loaded := IMG_Load_RW(SDL_RWFromMem(@Result[0], Size), 1);
+    if Loaded <> nil then
+      Converted := SDL_ConvertSurfaceFormat(Loaded, SDL_PIXELFORMAT_ABGR8888, 0);
+    if Converted <> nil then
+    begin
+      Good := (Converted^.w = Image^.w) and (Converted^.h = Image^.h);
+      if Good then
+        for Y := 0 to Image^.h - 1 do
+          Good := Good and CompareMem(PixelAt(Converted, 0, Y), PixelAt(Image, 0, Y), Image^.w * 4);
+    end;
+  finally
+    if Converted <> nil then
+      SDL_FreeSurface(Converted);
+    if Loaded <> nil then
+      SDL_FreeSurface(Loaded);
+  end;
+  if not Good then
+    Result := nil;
+end;
+
+{ Writes a PNG file. The signature is the last part, so a file that is not complete
+  is no picture for the game }
+function WritePNG(Handle: THandle; const Data: TBytes): boolean;
+const
+  EMPTY: TPNGSignature = (0, 0, 0, 0, 0, 0, 0, 0);
+var
+  Rest: integer;
+begin
+  Rest := Length(Data) - SizeOf(EMPTY);
+  Result := (FileWrite(Handle, EMPTY, SizeOf(EMPTY)) = SizeOf(EMPTY)) and
+    (FileWrite(Handle, Data[SizeOf(EMPTY)], Rest) = Rest) and FileFlush(Handle) and
+    (FileSeek(Handle, 0, fsFromBeginning) = 0) and
+    (FileWrite(Handle, Data[0], SizeOf(EMPTY)) = SizeOf(EMPTY));
+end;
+
+function EncodePhoto(Image: PSDL_Surface): TBytes;
+begin
+  Result := nil;
+  if Image = nil then
+    Exit;
+  try
+    Result := EncodePNG(Image);
+  except
+    on E: Exception do // for example not enough memory
+      Log.LogError(E.Message, 'EncodePhoto');
+  end;
+  if Result = nil then
+    Log.LogError('Cannot encode a photo', 'EncodePhoto');
+end;
+
+{ The new file gets its final name at once and is only written with its handle. So
+  nothing has to be renamed or deleted, where another program could have put a file
+  of its own in the meantime. Nothing can fail any more after it was written. }
+function SavePhoto(const Folder: IPath; const Data: TBytes; Time: TDateTime; out Avatar: TAvatarFile): boolean;
+var
+  Name: string;
+  Handle: THandle;
+  Number: integer;
+begin
+  Result := false;
+  if (Folder = nil) or Folder.IsUnset() or (Data = nil) then
+    Exit;
+
+  try
+    Avatar.MD5 := MD5Print(MD5Buffer(Data[0], Length(Data)));
+    Avatar.Shared := false;
+    Avatar.AlsoShared := false;
+    Name := FormatDateTime('"Webcam photo "yyyy"-"mm"-"dd" "hh"-"nn"-"ss', Time);
+    Folder.CreateDirectory(true); // if it was deleted since the game was started
+    for Number := 1 to MAX_NAMES do
+    begin
+      Avatar.Name := NumberedName(Name, '.png', Number);
+      Avatar.FileName := Folder.Append(Avatar.Name);
+      case CreateNewFile(Avatar.FileName, Handle) of
+        frTaken:
+          Continue;
+        frFailed:
+          Break;
+      end;
+      try
+        Result := WritePNG(Handle, Data);
+        if not Result then // for example no space, do not use more of it
+          FileTruncate(Handle, 0);
+      finally
+        FileClose(Handle);
+      end;
+      if Result then
+        Exit;
+      Log.LogError('"' + Avatar.FileName.ToNative() + '" cannot be written, an empty file is left', 'SavePhoto');
+      Break;
+    end;
+  except
+    on E: Exception do // for example not enough memory
+      Log.LogError(E.Message, 'SavePhoto');
+  end;
+  Log.LogError('Cannot save a photo in "' + Folder.ToNative() + '"', 'SavePhoto');
+end;
+
+{ moves one file into the subfolder for deleted ones, which is created if
+  necessary }
+function MoveToSubfolder(const FileName: IPath; out Target: IPath): boolean;
+var
+  Folder: IPath;
+  Stem, Extension: UTF8String;
+  Number: integer;
+  Created: boolean;
+  Moved: TFileResult;
+begin
+  Folder := FileName.GetPath().Append(DELETED_FOLDER);
+  Created := not Folder.IsDirectory() and Folder.CreateDirectory();
+  Extension := FileName.GetExtension().ToUTF8();
+  Stem := FileName.GetName().ToUTF8();
+  SetLength(Stem, Length(Stem) - Length(Extension));
+
+  for Number := 1 to MAX_NAMES do
+  begin
+    Target := Folder.Append(NumberedName(Stem, Extension, Number));
+    Moved := MoveToNewName(FileName, Target);
+    if Moved <> frTaken then
+      Break;
+  end;
+  Result := Moved = frDone;
+
+  if not Result and Created then
+    Folder.DeleteEmptyDir();
+end;
+
+function MoveToDeleted(const Folders: array of IPath; const Avatar: TAvatarFile): boolean;
+var
+  Sources, Targets: array of IPath;
+  Moved: array of boolean; // only these ones are moved back
+  Copy: IPath;
+  I: integer;
+
+  { whether the file still is this picture }
+  function IsPicture(const FileName: IPath): boolean;
+  begin
+    try
+      Result := FileName.IsFile() and (FileMD5(FileName) = Avatar.MD5);
+    except
+      Result := false; // not readable, so it is not offered either
+    end;
+  end;
+
+  function IsCopy(): boolean;
+  var
+    J: integer;
+  begin
+    Result := false;
+    for J := 0 to High(Sources) do
+      if Sources[J].Equals(Copy) then
+        Exit;
+    Result := IsPicture(Copy);
+  end;
+
+begin
+  // a copy would be offered at the next start of the game
+  SetLength(Sources, 1);
+  Sources[0] := Avatar.FileName;
+  for I := 0 to High(Folders) do
+    if (Folders[I] <> nil) and Folders[I].IsSet() then
+    begin
+      Copy := Folders[I].Append(Avatar.Name);
+      if IsCopy() then
+      begin
+        SetLength(Sources, Length(Sources) + 1);
+        Sources[High(Sources)] := Copy;
+      end;
+    end;
+
+  Result := true;
+  SetLength(Targets, Length(Sources));
+  SetLength(Moved, Length(Sources)); // false
+  for I := 0 to High(Sources) do
+  begin
+    if not Sources[I].Exists() then
+      Continue;
+    Moved[I] := IsPicture(Sources[I]) and MoveToSubfolder(Sources[I], Targets[I]);
+    // another program can have replaced it in the last moment
+    Result := Moved[I] and IsPicture(Targets[I]);
+    if not Result then
+    begin
+      Log.LogError('Cannot move "' + Sources[I].ToNative() + '" to the subfolder "' + DELETED_FOLDER + '"', 'MoveToDeleted');
+      Break;
+    end;
+    Log.LogStatus('"' + Sources[I].ToNative() + '" is now "' + Targets[I].ToNative() + '"', 'MoveToDeleted');
+  end;
+
+  if not Result then
+    for I := 0 to High(Sources) do
+      if Moved[I] and (MoveToNewName(Targets[I], Sources[I]) <> frDone) then
+        Log.LogError('Cannot move "' + Targets[I].ToNative() + '" back', 'MoveToDeleted');
+end;
+
+function IsTransparent(Image: PSDL_Surface): boolean;
+var
+  X, Y: integer;
+begin
+  Result := true;
+  for Y := 0 to Image^.h - 1 do
+    for X := 0 to Image^.w - 1 do
+      if PixelAt(Image, X, Y)[3] < 255 then
+        Exit;
+  Result := false;
+end;
+
+function AddBackground(Image: PSDL_Surface; R, G, B: real): PSDL_Surface;
+var
+  X, Y, I: integer;
+  Source, Target: PByte;
+  Color: array[0..2] of integer;
+begin
+  Result := CreateSurface(Image^.w, Image^.h);
+  if Result = nil then
+    Exit;
+  Color[0] := Round(R * 255);
+  Color[1] := Round(G * 255);
+  Color[2] := Round(B * 255);
+  for Y := 0 to Image^.h - 1 do
+    for X := 0 to Image^.w - 1 do
+    begin
+      Source := PixelAt(Image, X, Y);
+      Target := PixelAt(Result, X, Y);
+      for I := 0 to 2 do
+        Target[I] := (Source[I] * Source[3] + Color[I] * (255 - Source[3]) + 127) div 255;
+      Target[3] := 255;
+    end;
 end;
 
 function AddFrame(Image: PSDL_Surface; R, G, B: real): PSDL_Surface;
@@ -572,23 +1035,19 @@ var
   X, Y, Width: integer;
   Pixel: PByte;
 begin
-  Result := CreateSurface(Image^.w, Image^.h);
+  Result := AddBackground(Image, R, G, B);
   if Result = nil then
     Exit;
   Width := Max(1, Image^.w div 12);
   for Y := 0 to Image^.h - 1 do
     for X := 0 to Image^.w - 1 do
-    begin
-      Pixel := PixelAt(Result, X, Y);
-      PLongWord(Pixel)^ := PLongWord(PixelAt(Image, X, Y))^;
       if (X < Width) or (Y < Width) or (X >= Image^.w - Width) or (Y >= Image^.h - Width) then
       begin
+        Pixel := PixelAt(Result, X, Y);
         Pixel[0] := Round(R * 255);
         Pixel[1] := Round(G * 255);
         Pixel[2] := Round(B * 255);
-        Pixel[3] := 255;
       end;
-    end;
 end;
 
 end.

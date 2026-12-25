@@ -70,6 +70,26 @@ jobs:
           fpc WorldParty.dpr -FE..\game -FU..\build -O4 -Xs -oWorldParty.exe
           if errorlevel 1 exit /b 1
 
+      # With the units of the release: the code for 32-bit processors is only used on
+      # Windows. In a folder of its own, so that nothing gets into the packages. The
+      # debug build removes it.
+      - name: Run the unit tests
+        shell: cmd
+        working-directory: src
+        timeout-minutes: 10
+        run: |
+          set PATH=C:\FPC\%FPC_VERSION%\bin\i386-win32;%PATH%
+          mkdir ..\build\tests
+          fpc ..\tests\UnitTests.pas -Fi. -Fu..\build -FE..\build\tests -FU..\build\tests -O4 -gl
+          if errorlevel 1 exit /b 1
+          copy ..\game\*.dll ..\build\tests >nul
+          copy ..\tests\surround.ac3 ..\build\tests >nul
+          copy ..\tests\ramp.nut ..\build\tests >nul
+          copy ..\game\resources\cutout\person.wpn ..\build\tests >nul
+          cd ..\build\tests
+          .\UnitTests.exe
+          if errorlevel 1 exit /b 1
+
       - name: Build debug executable
         shell: cmd
         working-directory: src
