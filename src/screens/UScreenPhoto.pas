@@ -69,6 +69,7 @@ type
       procedure SwitchOn();
       procedure SwitchOff();
       procedure Forget();
+      procedure Leave();
       procedure SetPictureTexture();
       procedure UpdatePicture();
       procedure UpdateCutout();
@@ -149,6 +150,14 @@ begin
     UTexture.Texture.UnLoadTexture(Self.PictureTexture);
 end;
 
+{ the player closes the dialog }
+procedure TScreenPhoto.Leave();
+begin
+  Self.Close();
+  if UPhotoCamera.CameraBusy() and not UGraphic.ScreenPopupError.Visible then
+    UGraphic.ScreenPopupError.ShowPopup(ULanguage.Language.Translate('SING_OPTIONS_WEBCAM_BUSY'));
+end;
+
 { a calculation that is still running is cancelled }
 procedure TScreenPhoto.Forget();
 begin
@@ -223,23 +232,27 @@ begin
   Self.SetPictureTexture();
 end;
 
-{ shows the picture, or the person in front of the color of the player }
+{ Shows the picture, or the person in front of the color of the player. If this
+  is not possible, the choice becomes the picture: ShowPerson is always what the
+  player sees, and what is saved }
 procedure TScreenPhoto.SetPictureTexture();
 var
   Colored: PSDL_Surface;
 begin
   if Self.PictureTexture.TexNum <> 0 then
     UTexture.Texture.UnLoadTexture(Self.PictureTexture);
-  Colored := nil;
   if Self.ShowPerson then
-    Colored := UAvatarFiles.AddBackground(Self.Person, Self.Color.R, Self.Color.G, Self.Color.B);
-  if Colored = nil then
-    Self.PictureTexture := UTexture.Texture.CreateTexture(Self.Picture, nil)
-  else
   begin
-    Self.PictureTexture := UTexture.Texture.CreateTexture(Colored, nil);
-    SDL_FreeSurface(Colored);
+    Colored := UAvatarFiles.AddBackground(Self.Person, Self.Color.R, Self.Color.G, Self.Color.B);
+    if Colored <> nil then
+    begin
+      Self.PictureTexture := UTexture.Texture.CreateTexture(Colored, nil);
+      SDL_FreeSurface(Colored);
+    end;
+    Self.ShowPerson := Self.PictureTexture.TexNum <> 0;
   end;
+  if not Self.ShowPerson then
+    Self.PictureTexture := UTexture.Texture.CreateTexture(Self.Picture, nil);
 end;
 
 procedure TScreenPhoto.UpdateCutout();
@@ -324,7 +337,7 @@ begin
     SDLK_ESCAPE, SDLK_BACKSPACE:
       begin
         UMusic.AudioPlayback.PlaySound(UMusic.SoundLib.Back);
-        Self.Close();
+        Self.Leave();
       end;
     SDLK_RIGHT, SDLK_DOWN, SDLK_TAB:
       Self.InteractNext();
@@ -361,7 +374,7 @@ begin
               else
                 Saved := Self.OnKeep(Self.Picture);
               if Saved then
-                Self.Close()
+                Self.Leave()
               else
                 Self.SetStep(stReview, 'SING_PLAYER_PHOTO_NOT_SAVED');
             end;

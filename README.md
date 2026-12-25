@@ -112,7 +112,8 @@ profile, after the player logo, which is always the first choice:
   the file into the folder `deleted` inside its folder `avatars`. All players
   who used the picture get the logo. The game never shows, overwrites or empties
   the folder `deleted`. To get a picture back, move it back to `avatars` and
-  start the game again. To delete it for good, delete it there.
+  start the game again. To delete it for good, delete it there. A picture
+  whose file was replaced in the meantime is not moved.
 - Do not use one `config.ini` for this and an older version by turns. The older
   one does not know the names and folders of the pictures and does not update
   them.
@@ -145,8 +146,11 @@ countdown of three seconds. The player gets it when you choose "Keep":
   Without a person in the photo the game can also cut out an object.
 - **No picture leaves the computer**, the person is cut out by the game itself
   without any service on the internet. The photo is only saved in your folder
-  `avatars`, as `Webcam photo <date> <time>.png`, and only if you keep it. The
-  webcam is only switched on while the dialog is open.
+  `avatars`, as `Webcam photo <date> <time>.png`, and only if you keep it. On
+  Linux and macOS only you can read the file.
+- The webcam is only switched on while the dialog is open. If its driver does
+  not answer, the webcam can stay on until the driver returns. The game tells
+  you then.
 - The game uses the webcam that is selected in its options, or the first one
   if the webcam is off there.
 - A new photo does not replace an older one. Old photos stay until you delete

@@ -122,7 +122,8 @@ type
       procedure RefreshPhotoButtons();
       procedure DrawSelection();
       procedure SetPlayerAvatar(Player: integer);
-      procedure SavePlayers();
+      function SavePlayers(): boolean;
+      procedure SavePictures();
   end;
 
 const
@@ -402,7 +403,8 @@ begin
   end;
 end;
 
-procedure TScreenPlayerSelector.SavePlayers();
+{ false if the settings are only valid until the end of the game }
+function TScreenPlayerSelector.SavePlayers(): boolean;
 var
   I: integer;
   Avatar: UAvatarFiles.TAvatarFile;
@@ -422,8 +424,15 @@ begin
   for I := 0 to StrToInt(UIni.IPlayers[Self.CountIndex]) - 1 do
     Self.Colors[I] := Self.Num[I];
 
-  UIni.Ini.SavePlayers(Self.CountIndex, Self.PlayerNames, Self.Colors, Self.PlayerLevel, Avatars, AvatarFiles, AvatarShared);
+  Result := UIni.Ini.SavePlayers(Self.CountIndex, Self.PlayerNames, Self.Colors, Self.PlayerLevel, Avatars, AvatarFiles, AvatarShared);
   UAvatars.GetAvatarsList().LoadConfig();
+end;
+
+{ after a photo was kept or a picture was deleted }
+procedure TScreenPlayerSelector.SavePictures();
+begin
+  if not Self.SavePlayers() then
+    UGraphic.ScreenPopupError.ShowPopup(ULanguage.Language.Translate('SING_PLAYER_AVATAR_NOT_REMEMBERED'));
 end;
 
 { creates or updates the carousel }
@@ -485,11 +494,15 @@ begin
     Exit;
   Number := UAvatars.GetAvatarsList().Add(FileName);
   if Number = 0 then
+  begin
+    ULog.Log.LogError('Cannot use the new photo "' + FileName.ToNative() + '"', 'TScreenPlayerSelector');
+    FileName.DeleteFile(); //our new file, the player is told that nothing was saved
     Exit;
+  end;
   Self.GenerateAvatars();
   Self.ChooseAvatar(Number);
   Self.RefreshProfile();
-  Self.SavePlayers();
+  Self.SavePictures();
   Result := true;
 end;
 
@@ -515,12 +528,21 @@ end;
 procedure TScreenPlayerSelector.DeletePicture();
 var
   Number, I: integer;
+  Pictures: array [0..UIni.IMaxPlayerCount-1] of UAvatarFiles.TAvatarFile;
 begin
   if not Self.IsPictureSelected() then
     Exit;
   Number := Self.PlayerAvatars[Self.PlayerIndex];
   if not UAvatarFiles.MoveToDeleted([UPathUtils.UserAvatarsPath, UPathUtils.AvatarsPath], UAvatars.GetAvatarsList().GetFile(Number)) then
   begin
+    //another program has changed something, so the list may be wrong
+    for I := 0 to UIni.IMaxPlayerCount - 1 do
+      Pictures[I] := UAvatars.GetAvatarsList().GetFile(Self.PlayerAvatars[I]);
+    UAvatars.GetAvatarsList().Reload();
+    for I := 0 to UIni.IMaxPlayerCount - 1 do
+      Self.PlayerAvatars[I] := UAvatars.GetAvatarsList().Find(Pictures[I]);
+    Self.GenerateAvatars();
+    Self.RefreshPlayers();
     UGraphic.ScreenPopupError.ShowPopup(ULanguage.Language.Translate('SING_PLAYER_AVATAR_NOT_DELETED'));
     Exit;
   end;
@@ -536,7 +558,7 @@ begin
       Dec(Self.PlayerAvatars[I]);
   Self.GenerateAvatars();
   Self.RefreshPlayers();
-  Self.SavePlayers();
+  Self.SavePictures();
 end;
 
 procedure TScreenPlayerSelector.RefreshPhotoButtons();

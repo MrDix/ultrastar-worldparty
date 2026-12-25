@@ -91,7 +91,8 @@ function ReadAvatarFile(const FileName: IPath; out Avatar: TAvatarFile): boolean
   read-only folder of Windows can be writable, and access rights are not visible
   in its attributes }
 function CanSavePhoto(const Folder: IPath): boolean;
-{ Creates an empty file, false if there is already one with this name }
+{ Creates an empty file, false if there is already one with this name. On Unix
+  only its owner can read it, also after a photo was written into it }
 function CreateNewFile(const FileName: IPath): boolean;
 { Gives a file another name, false if there is already a file with this name }
 function MoveToNewName(const Source, Target: IPath): boolean;
@@ -100,8 +101,9 @@ function MoveToNewName(const Source, Target: IPath): boolean;
 function SavePhoto(const Folder: IPath; Image: PSDL_Surface; Time: TDateTime): IPath;
 { Moves a picture, and its copy with the same name in another one of the
   folders, into the subfolder DELETED_FOLDER of its folder. The game never reads,
-  overwrites or empties this subfolder. False if that is not possible, all files
-  are where they were then. A file that is already gone is no error }
+  overwrites or empties this subfolder. A file that is already gone is no error.
+  False if that is not possible, or if the file is another picture now. All files
+  are where they were then, if they can be moved back }
 function MoveToDeleted(const Folders: array of IPath; const Avatar: TAvatarFile): boolean;
 
 { size and orientation of a JPEG or PNG file, without decoding it }
@@ -652,7 +654,7 @@ begin
   if Result then
     CloseHandle(Handle);
   {$ELSE}
-  Handle := fpOpen(FileName.ToNative(), O_WRONLY or O_CREAT or O_EXCL, &666);
+  Handle := fpOpen(FileName.ToNative(), O_WRONLY or O_CREAT or O_EXCL, &600);
   Result := Handle >= 0;
   if Result then
     fpClose(Handle);
@@ -769,6 +771,16 @@ var
   Copy: IPath;
   I: integer;
 
+  { whether the file still is this picture }
+  function IsPicture(const FileName: IPath): boolean;
+  begin
+    try
+      Result := FileName.IsFile() and (FileMD5(FileName) = Avatar.MD5);
+    except
+      Result := false; // not readable, so it is not offered either
+    end;
+  end;
+
   function IsCopy(): boolean;
   var
     J: integer;
@@ -777,11 +789,7 @@ var
     for J := 0 to High(Sources) do
       if Sources[J].Equals(Copy) then
         Exit;
-    try
-      Result := Copy.IsFile() and (FileMD5(Copy) = Avatar.MD5);
-    except
-      Result := false; // not readable, so it is not offered either
-    end;
+    Result := IsPicture(Copy);
   end;
 
 begin
@@ -804,7 +812,7 @@ begin
   for I := 0 to High(Sources) do
     if Result and Sources[I].Exists() then
     begin
-      Result := MoveToSubfolder(Sources[I], Targets[I]);
+      Result := IsPicture(Sources[I]) and MoveToSubfolder(Sources[I], Targets[I]);
       if Result then
         Log.LogStatus('"' + Sources[I].ToNative() + '" is now "' + Targets[I].ToNative() + '"', 'MoveToDeleted')
       else
@@ -815,8 +823,8 @@ begin
 
   if not Result then
     for I := 0 to High(Sources) do
-      if (Targets[I] <> nil) and not Sources[I].Exists() then
-        MoveToNewName(Targets[I], Sources[I]);
+      if (Targets[I] <> nil) and not Sources[I].Exists() and not MoveToNewName(Targets[I], Sources[I]) then
+        Log.LogError('Cannot move "' + Targets[I].ToNative() + '" back', 'MoveToDeleted');
 end;
 
 function IsTransparent(Image: PSDL_Surface): boolean;

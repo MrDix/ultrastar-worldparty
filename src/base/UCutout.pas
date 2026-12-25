@@ -384,16 +384,17 @@ var
 
 begin
   Size := Image^.w;
+  // first, because this raises an exception if there is not enough memory
+  SetLength(Alpha, Size * Size);
+  SetLength(Sums, (Size + 1) * (Size + 1));
   Result := SDL_CreateRGBSurface(0, Size, Size, 32, $000000FF, $0000FF00, $00FF0000, $FF000000);
   if Result = nil then
     Exit;
 
-  SetLength(Alpha, Size * Size);
   for Y := 0 to Size - 1 do
     for X := 0 to Size - 1 do // a little steeper than the mask
       Alpha[Y * Size + X] := EnsureRange((MaskAt(X, Y) - 0.12) / 0.8, 0, 1);
 
-  SetLength(Sums, (Size + 1) * (Size + 1));
   for Y := 0 to Size - 1 do
     for X := 0 to Size - 1 do
     begin

@@ -254,7 +254,9 @@ type
       procedure Save();
       procedure SaveNames();
       procedure SaveLevel();
-      procedure SavePlayers(
+      { false if the file cannot be written, the settings are used until the end
+        of the game then }
+      function SavePlayers(
         TotalNumber: integer;
         Names: array of UTF8String;
         Colors: array of integer;
@@ -262,7 +264,7 @@ type
         Avatars: array of string;
         AvatarFiles: array of UTF8String;
         AvatarShared: array of boolean
-      );
+      ): boolean;
       procedure SaveTeamColors();
       procedure SaveShowWebScore();
       procedure SaveJukeboxSongMenu();
@@ -1404,7 +1406,7 @@ begin
 end;
 
 
-procedure TIni.SavePlayers(
+function TIni.SavePlayers(
   TotalNumber: integer;
   Names: array of UTF8String;
   Colors: array of integer;
@@ -1412,7 +1414,7 @@ procedure TIni.SavePlayers(
   Avatars: array of string;
   AvatarFiles: array of UTF8String;
   AvatarShared: array of boolean
-);
+): boolean;
 var
   IniFile: TIniFile;
   I: integer;
@@ -1430,21 +1432,30 @@ begin
     Self.SingColor[I] := Colors[I];
   end;
 
-  if not Filename.IsReadOnly() then
-  begin
+  Result := false;
+  try
+    if Filename.IsReadOnly() then
+      raise Exception.Create('read-only');
     IniFile := TIniFile.Create(Filename.ToNative);
-    IniFile.WriteString('General', 'Players', IPlayers[Players]);
-    for I := 0 to IMaxPlayerCount - 1 do
-    begin
-      PlayerNumber := 'P' + IntToStr(I + 1);
-      IniFile.WriteString('Name', PlayerNumber, Self.Name[I]);
-      IniFile.WriteString('PlayerAvatar', PlayerNumber, Self.PlayerAvatar[I]);
-      IniFile.WriteString('PlayerAvatarFile', PlayerNumber, Self.PlayerAvatarFile[I]);
-      IniFile.WriteInteger('PlayerAvatarShared', PlayerNumber, Ord(Self.PlayerAvatarShared[I]));
-      IniFile.WriteString('PlayerColor', PlayerNumber, IntToStr(Self.PlayerColor[I]));
-      IniFile.WriteInteger('PlayerLevel', PlayerNumber, Self.PlayerLevel[I]);
+    try
+      IniFile.WriteString('General', 'Players', IPlayers[Players]);
+      for I := 0 to IMaxPlayerCount - 1 do
+      begin
+        PlayerNumber := 'P' + IntToStr(I + 1);
+        IniFile.WriteString('Name', PlayerNumber, Self.Name[I]);
+        IniFile.WriteString('PlayerAvatar', PlayerNumber, Self.PlayerAvatar[I]);
+        IniFile.WriteString('PlayerAvatarFile', PlayerNumber, Self.PlayerAvatarFile[I]);
+        IniFile.WriteInteger('PlayerAvatarShared', PlayerNumber, Ord(Self.PlayerAvatarShared[I]));
+        IniFile.WriteString('PlayerColor', PlayerNumber, IntToStr(Self.PlayerColor[I]));
+        IniFile.WriteInteger('PlayerLevel', PlayerNumber, Self.PlayerLevel[I]);
+      end;
+    finally
+      IniFile.Free();
     end;
-    IniFile.Free();
+    Result := true;
+  except
+    on E: Exception do
+      Log.LogError('Cannot save the players in "' + Filename.ToNative + '": ' + E.Message, 'TIni.SavePlayers');
   end;
 end;
 

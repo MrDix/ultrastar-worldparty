@@ -815,6 +815,10 @@ var
   Files: TAvatarFiles;
   Time: TDateTime;
   Content: string;
+  {$IFDEF UNIX}
+  Avatar: TAvatarFile;
+  Info: stat;
+  {$ENDIF}
 begin
   Image := SDL_CreateRGBSurface(0, 40, 40, 32, $000000FF, $0000FF00, $00FF0000, $FF000000);
   SDL_FillRect(Image, nil, SDL_MapRGBA(Image^.format, $E0, 0, 0, 255));
@@ -854,6 +858,12 @@ begin
   Check(CanSavePhoto(Folder) and not CanSavePhoto(PATH_NONE) and not CanSavePhoto(Path(TestDir + 'file/folder')),
         'photos: a folder that cannot be used is noticed before');
   Check(Length(FindAvatarFiles([Folder])) = 2, 'photos: nothing is left of this check');
+  {$IFDEF UNIX}
+  Check((fpStat(First.ToNative(), Info) = 0) and (Info.st_mode and &777 = &600), 'photos: only the owner can read them');
+  Check(ReadAvatarFile(First, Avatar) and MoveToDeleted([Folder], Avatar) and
+        (fpStat(Folder.Append('deleted').Append(NAME).ToNative(), Info) = 0) and (Info.st_mode and &777 = &600) and
+        MoveToNewName(Folder.Append('deleted').Append(NAME), First), 'photos: also after they were deleted');
+  {$ENDIF}
   Check(not CreateNewFile(First) and (ReadFile('Ph'#$C3#$B6'tos/new/' + NAME) = Content),
         'photos: an existing file cannot be created again');
   WriteFile('Photos/a.tmp', 'new');
@@ -930,6 +940,13 @@ begin
         not Has('Trash/user/deleted/same.jpg') and (ReadFile('Trash/readonly/deleted') = 'x'),
         'deleted: nothing is changed if one of them cannot be moved');
 
+  // replaced by another picture after the player has seen the old one
+  WriteFile('Trash/user/changed.jpg', Content);
+  Check(ReadAvatarFile(User.Append('changed.jpg'), Avatar), 'deleted: a picture is read');
+  WritePicture('Trash/user/changed.jpg', 30, 30, [0]);
+  Check(not MoveToDeleted([User, Shared], Avatar) and Has('Trash/user/changed.jpg') and
+        not Has('Trash/user/deleted/changed.jpg'), 'deleted: another picture with this name stays');
+
   {$IFDEF UNIX}
   if fpGetUID() <> 0 then
   begin
@@ -961,6 +978,22 @@ begin
       Free;
     end;
   Check(MoveToDeleted([User, Shared], Avatar) and Has('Trash/open/deleted/a.jpg'), 'deleted: it works after that');
+
+  // The first file is moved, the second one cannot be, and no files can be
+  // created in the first folder, so the first one cannot be moved back
+  User := Path(TestDir + 'Trash/oneway');
+  Shared := Path(TestDir + 'Trash/readonly');
+  WriteFile('Trash/oneway/same.jpg', Content);
+  WriteFile('Trash/oneway/deleted/old.jpg', 'x');
+  Check((Count() = 1) and not Files[0].Shared and Files[0].AlsoShared, 'deleted: both copies are one picture');
+  Avatar := Files[0];
+  Check(ExecuteProcess('icacls.exe', ['"' + ExcludeTrailingPathDelimiter(User.ToNative()) + '"', '/q', '/deny', '*S-1-1-0:(WD)']) = 0,
+        'deleted: a folder without new files');
+  Check(not MoveToDeleted([User, Shared], Avatar) and not Has('Trash/oneway/same.jpg') and
+        Has('Trash/oneway/deleted/same.jpg') and Has('Trash/readonly/same.jpg'), 'deleted: one of two files is left');
+  ExecuteProcess('icacls.exe', ['"' + ExcludeTrailingPathDelimiter(User.ToNative()) + '"', '/q', '/remove:d', '*S-1-1-0']);
+  Check((Count() = 1) and Files[0].Shared and (FindAvatar(Files, Avatar.Name, Avatar.MD5, Avatar.Shared) = 1),
+        'deleted: the players keep this one');
   {$ENDIF}
 end;
 
@@ -1038,6 +1071,7 @@ type
 
 var
   Opened, Closed, Freed: longint;
+  DriverAnswers: PRTLEvent; // for fmStuck
 
 constructor TFakeCamera.Create(CameraMode: TFakeMode);
 begin
@@ -1055,7 +1089,7 @@ function TFakeCamera.Open(): boolean;
 begin
   InterLockedIncrement(Opened);
   if Mode = fmStuck then
-    SDL_Delay(1500);
+    RTLEventWaitFor(DriverAnswers, 60000);
   Result := Mode <> fmMissing;
 end;
 
@@ -1115,6 +1149,20 @@ var
     for I := 1 to 400 do
     begin
       if Camera.GetState() = State then
+        Exit(true);
+      SDL_Delay(10);
+    end;
+    Result := false;
+  end;
+
+  // waits for a counter of the fake camera, or some seconds
+  function Counts(var Counter: longint; Value: longint): boolean;
+  var
+    I: integer;
+  begin
+    for I := 1 to 400 do
+    begin
+      if InterLockedExchangeAdd(Counter, 0) = Value then
         Exit(true);
       SDL_Delay(10);
     end;
@@ -1181,8 +1229,9 @@ begin
   Check(Camera.Stop() and IsReleased(), 'camera: and released after an exception');
 
   Camera.StopTimeout := 200;
+  DriverAnswers := RTLEventCreate();
   Use(fmStuck);
-  SDL_Delay(50);
+  Check(Counts(Opened, 1), 'camera: the driver is asked');
   Start := SDL_GetTicks();
   Check(not Camera.Stop() and (SDL_GetTicks() - Start < 1000), 'camera: a driver that hangs does not stop the game');
   Check((Camera.GetState() = csOff) and (Closed = 0), 'camera: it is given up');
@@ -1200,9 +1249,10 @@ begin
   Camera.Start(TFakeCamera.Create(fmGood));
   Check(Reaches(csFailed) and (Opened = 1), 'camera: a second dialog does not open it, too');
   Check(Camera.Stop() and CameraBusy(), 'camera: it is still busy');
-  SDL_Delay(2500);
-  Freed := Freed - 1; // of the refused dialog
-  Check(IsReleased() and not CameraBusy(), 'camera: and switched off when the driver answers');
+  RTLEventSetEvent(DriverAnswers);
+  Check(Counts(Freed, 2) and (Opened = 1) and (Closed = 1) and not CameraBusy(), // also the refused one
+        'camera: and switched off when the driver answers');
+  RTLEventDestroy(DriverAnswers);
   SingWebcam.Restart();
   Check((Captures = 1) and (SingWebcam.GetProblem() = 'SING_OPTIONS_WEBCAM_NO_WEBCAM'), 'camera: other screens can open it again');
   SingWebcam.Free;
@@ -1266,6 +1316,22 @@ begin
   Ini.SavePlayers(1, NAMES, COLORS, LEVELS, Digests, Files, Shared);
   CheckEquals('', Saved('PlayerAvatar', 'P2') + Saved('PlayerAvatarFile', 'P2'), 'players: back to the logo');
   Check((Ini.PlayerAvatar[1] = '') and (Ini.PlayerAvatarFile[1] = ''), 'players: also at once');
+
+  // the settings cannot be written, here because the file is a folder
+  Digests[1] := '4567';
+  Path(TestDir + 'folder.ini').CreateDirectory();
+  Ini.Filename := Path(TestDir + 'folder.ini');
+  Check(not Ini.SavePlayers(1, NAMES, COLORS, LEVELS, Digests, Files, Shared) and (Ini.PlayerAvatar[1] = '4567'),
+        'players: used and reported if they cannot be saved');
+  Ini.Filename := Path(TestDir + 'players.ini');
+  {$IFDEF MSWINDOWS}
+  FileSetAttr(TestDir + 'players.ini', faReadOnly);
+  Check(not Ini.SavePlayers(1, NAMES, COLORS, LEVELS, Digests, Files, Shared) and (Saved('PlayerAvatar', 'P2') = ''),
+        'players: read-only settings are reported');
+  FileSetAttr(TestDir + 'players.ini', 0);
+  {$ENDIF}
+  Check(Ini.SavePlayers(1, NAMES, COLORS, LEVELS, Digests, Files, Shared) and (Saved('PlayerAvatar', 'P2') = '4567'),
+        'players: and saved again after that');
 end;
 
 function NewSurface(Width, Height: integer): PSDL_Surface;
