@@ -47,18 +47,22 @@ uses
   UAvatarFiles,
   UCommandLine,
   UCommon,
+  UCutout,
   UFilesystem,
   UImage,
   UIni,
   ULog,
   UMusic,
+  UNetwork,
   UPath,
   UPathUtils,
+  UPhotoCamera,
   UPlatform,
   URecord,
   USingFeedback,
   USong,
   UUnicodeUtils,
+  UWebcam,
   {$IFDEF UseBASS}
   UAudioInput_Bass,
   UAudioPlayback_Bass,
@@ -799,6 +803,419 @@ begin
   Check(true, 'avatars: incomplete files are no error');
 end;
 
+procedure TestPhotoFiles;
+const
+  RED = $E00000;
+  BLUE = $0000E0;
+  NAME = 'Webcam photo 2026-12-25 14-03-02.png';
+var
+  Folder, First, Second: IPath;
+  Image, Loaded: PSDL_Surface;
+  Part: TSDL_Rect;
+  Files: TAvatarFiles;
+  Time: TDateTime;
+  Content: string;
+begin
+  Image := SDL_CreateRGBSurface(0, 40, 40, 32, $000000FF, $0000FF00, $00FF0000, $FF000000);
+  SDL_FillRect(Image, nil, SDL_MapRGBA(Image^.format, $E0, 0, 0, 255));
+  Part.x := 20;
+  Part.y := 0;
+  Part.w := 20;
+  Part.h := 20;
+  SDL_FillRect(Image, @Part, SDL_MapRGBA(Image^.format, 0, 0, $E0, 255));
+
+  Time := EncodeDate(2026, 12, 25) + EncodeTime(14, 3, 2, 0);
+  Folder := Path(TestDir + 'Ph'#$C3#$B6'tos/new');
+  First := SavePhoto(Folder, Image, Time);
+  Check(First.Equals(Folder.Append(NAME)) and First.Exists(), 'photos: saved with date and time, the folder is created');
+  Content := ReadFile('Ph'#$C3#$B6'tos/new/' + NAME);
+  Second := SavePhoto(Folder, Image, Time);
+  CheckEquals('Webcam photo 2026-12-25 14-03-02 (2).png', Second.GetName().ToUTF8(), 'photos: a second one gets another name');
+  Check(ReadFile('Ph'#$C3#$B6'tos/new/' + NAME) = Content, 'photos: the first one is not changed');
+  Files := FindAvatarFiles([Folder]);
+  Check(Length(Files) = 2, 'photos: both are offered');
+  Check(not Folder.Append(NAME + '.tmp').Exists(), 'photos: no temporary file is left');
+
+  Loaded := LoadAvatarImage(First, 40);
+  Check((Loaded <> nil) and HasColor(Loaded, 5, 5, RED) and HasColor(Loaded, 35, 5, BLUE) and
+        HasColor(Loaded, 35, 35, RED), 'photos: neither turned nor mirrored');
+  SDL_FreeSurface(Loaded);
+
+  // an unfinished photo of a crash is not offered and not overwritten
+  WriteFile('Photos/' + NAME + '.tmp', 'x');
+  Check(Length(FindAvatarFiles([Path(TestDir + 'Photos')])) = 0, 'photos: unfinished ones are not offered');
+  Second := SavePhoto(Path(TestDir + 'Photos'), Image, Time);
+  CheckEquals('Webcam photo 2026-12-25 14-03-02 (2).png', Second.GetName().ToUTF8(), 'photos: they are not overwritten');
+  CheckEquals('x', ReadFile('Photos/' + NAME + '.tmp'), 'photos: and not changed');
+
+  WriteFile('file', 'x');
+  Check(SavePhoto(Path(TestDir + 'file/folder'), Image, Time).IsUnset(), 'photos: a folder that cannot be used is no crash');
+  Check(SavePhoto(PATH_NONE, Image, Time).IsUnset(), 'photos: no folder');
+  Check(CanSavePhoto(Folder) and not CanSavePhoto(PATH_NONE) and not CanSavePhoto(Path(TestDir + 'file/folder')),
+        'photos: a folder that cannot be used is noticed before');
+  Check(Length(FindAvatarFiles([Folder])) = 2, 'photos: nothing is left of this check');
+  Check(not CreateNewFile(First) and (ReadFile('Ph'#$C3#$B6'tos/new/' + NAME) = Content),
+        'photos: an existing file cannot be created again');
+  WriteFile('Photos/a.tmp', 'new');
+  WriteFile('Photos/b.txt', 'old');
+  Check(not MoveToNewName(Path(TestDir + 'Photos/a.tmp'), Path(TestDir + 'Photos/b.txt')) and
+        (ReadFile('Photos/a.tmp') = 'new') and (ReadFile('Photos/b.txt') = 'old'),
+        'photos: a file that appears at the last moment is not replaced');
+  Check(MoveToNewName(Path(TestDir + 'Photos/a.tmp'), Path(TestDir + 'Photos/c.txt')) and
+        (ReadFile('Photos/c.txt') = 'new') and not Path(TestDir + 'Photos/a.tmp').Exists(),
+        'photos: a new name is given');
+  {$IFDEF MSWINDOWS}
+  FileSetAttr(TestDir + 'Photos', faReadOnly);
+  Check(CanSavePhoto(Path(TestDir + 'Photos')), 'photos: the attribute of a folder does not matter');
+  FileSetAttr(TestDir + 'Photos', 0);
+  {$ENDIF}
+  SDL_FreeSurface(Image);
+end;
+
+procedure TestDeletedPictures;
+const
+  RED = $E00000;
+var
+  User, Shared: IPath;
+  Files: TAvatarFiles;
+  Avatar: TAvatarFile;
+  Content: string;
+
+  function Has(const Name: string): boolean;
+  begin
+    Result := Path(TestDir + Name).IsFile();
+  end;
+
+  // finds the pictures again, like at the next start of the game
+  function Count(): integer;
+  begin
+    Files := FindAvatarFiles([User, Shared]);
+    Result := Length(Files);
+  end;
+
+begin
+  User := Path(TestDir + 'Trash/user');
+  Shared := Path(TestDir + 'Trash/game');
+  WritePicture('Trash/user/M'#$C3#$BC'ller.jpg', 50, 50, [RED]);
+  Content := ReadFile('Trash/user/M'#$C3#$BC'ller.jpg');
+  Check(Count() = 1, 'deleted: there is a picture');
+  Check(MoveToDeleted([User, Shared], Files[0]) and not Files[0].FileName.Exists() and
+        (ReadFile('Trash/user/deleted/M'#$C3#$BC'ller.jpg') = Content), 'deleted: the file is moved');
+  Check(MoveToDeleted([User, Shared], Files[0]), 'deleted: it is no error if it is gone');
+  Check(Count() = 0, 'deleted: the subfolder is not listed');
+
+  // the next one with this name
+  WritePicture('Trash/user/M'#$C3#$BC'ller.jpg', 60, 60, [RED, 0]);
+  Check((Count() = 1) and MoveToDeleted([User, Shared], Files[0]) and
+        (ReadFile('Trash/user/deleted/M'#$C3#$BC'ller.jpg') = Content) and
+        Has('Trash/user/deleted/M'#$C3#$BC'ller (2).jpg'), 'deleted: older deleted pictures are not overwritten');
+
+  // back again
+  Check(Path(TestDir + 'Trash/user/deleted/M'#$C3#$BC'ller.jpg').Rename(User.Append('M'#$C3#$BC'ller.jpg')) and
+        (Count() = 1), 'deleted: a picture that is moved back is offered again');
+
+  // a copy in the folder of the game would come back at the next start
+  WriteFile('Trash/game/M'#$C3#$BC'ller.jpg', Content);
+  WritePicture('Trash/game/other.jpg', 40, 40, [RED]);
+  Check((Count() = 2) and MoveToDeleted([User, Shared], Files[0]) and Has('Trash/user/deleted/M'#$C3#$BC'ller.jpg') and
+        Has('Trash/game/deleted/M'#$C3#$BC'ller.jpg') and (Count() = 1), 'deleted: a copy in the other folder, too');
+
+  // not possible: "deleted" is a file. Nothing is changed then
+  WriteFile('Trash/readonly/deleted', 'x');
+  WriteFile('Trash/user/same.jpg', Content);
+  WriteFile('Trash/readonly/same.jpg', Content);
+  Shared := Path(TestDir + 'Trash/readonly');
+  Check(Count() = 1, 'deleted: the copy is offered once');
+  Check(not MoveToDeleted([User, Shared], Files[0]) and Has('Trash/user/same.jpg') and Has('Trash/readonly/same.jpg') and
+        not Has('Trash/user/deleted/same.jpg') and (ReadFile('Trash/readonly/deleted') = 'x'),
+        'deleted: nothing is changed if one of them cannot be moved');
+
+  {$IFDEF UNIX}
+  if fpGetUID() <> 0 then
+  begin
+    WriteFile('Trash/locked/a.jpg', Content);
+    fpChmod(TestDir + 'Trash/locked', &555);
+    Shared := Path(TestDir + 'Trash/locked');
+    Check(ReadAvatarFile(Shared.Append('a.jpg'), Avatar) and not MoveToDeleted([User, Shared], Avatar) and
+          Has('Trash/locked/a.jpg') and not Shared.Append('deleted').Exists(), 'deleted: read-only folder');
+    // the subfolder can be written, but the picture cannot be taken away
+    fpChmod(TestDir + 'Trash/locked', &755);
+    WriteFile('Trash/locked/deleted/old.jpg', 'x');
+    fpChmod(TestDir + 'Trash/locked', &555);
+    Check(not MoveToDeleted([User, Shared], Avatar) and Has('Trash/locked/a.jpg') and
+          not Has('Trash/locked/deleted/a.jpg'), 'deleted: no second file is left');
+    fpChmod(TestDir + 'Trash/locked', &755);
+  end
+  else
+    WriteLn('skipped deleted: folders without permissions (started as root)');
+  {$ELSE}
+  // a file that another program has open cannot be moved
+  WriteFile('Trash/open/a.jpg', Content);
+  Shared := Path(TestDir + 'Trash/open');
+  Check(ReadAvatarFile(Shared.Append('a.jpg'), Avatar), 'deleted: a file is read');
+  with TFileStream.Create(TestDir + 'Trash/open/a.jpg', fmOpenRead or fmShareDenyWrite) do
+    try
+      Check(not MoveToDeleted([User, Shared], Avatar) and Has('Trash/open/a.jpg') and
+            not Shared.Append('deleted').Exists(), 'deleted: open file, the empty subfolder is removed');
+    finally
+      Free;
+    end;
+  Check(MoveToDeleted([User, Shared], Avatar) and Has('Trash/open/deleted/a.jpg'), 'deleted: it works after that');
+  {$ENDIF}
+end;
+
+procedure TestFrames;
+const
+  RED = $FF0000;
+  GREEN = $00FF00;
+  BLUE = $0000FF;
+var
+  Frame: IplImage;
+  Data: array[0..95] of byte; // 7 x 4 pixels, blue, green, red, with padding
+  Image: PSDL_Surface;
+
+  procedure Fill(X, Y: integer; Color: cardinal);
+  begin
+    Data[Y * 24 + X * 3] := Color and $FF;
+    Data[Y * 24 + X * 3 + 1] := (Color shr 8) and $FF;
+    Data[Y * 24 + X * 3 + 2] := Color shr 16;
+  end;
+
+begin
+  FillChar(Data, SizeOf(Data), 0);
+  Fill(0, 0, $FFFFFF); // not in the square
+  Fill(1, 0, RED);
+  Fill(4, 0, GREEN);
+  Fill(1, 3, BLUE);
+  FillChar(Frame, SizeOf(Frame), 0);
+  Frame.nChannels := 3;
+  Frame.depth := 8;
+  Frame.width := 7;
+  Frame.height := 4;
+  Frame.widthStep := 24;
+  Frame.imageData := @Data;
+
+  Image := FrameToPicture(@Frame, 0);
+  Check((Image <> nil) and (Image^.w = 4) and (Image^.h = 4), 'camera: the square in the middle');
+  Check(HasColor(Image, 0, 0, RED) and HasColor(Image, 3, 0, GREEN) and HasColor(Image, 0, 3, BLUE) and
+        HasColor(Image, 2, 2, 0), 'camera: colors and position');
+  SDL_FreeSurface(Image);
+
+  Frame.origin := 1;
+  Image := FrameToPicture(@Frame, 0);
+  Check(HasColor(Image, 0, 3, RED) and HasColor(Image, 3, 3, GREEN) and HasColor(Image, 0, 0, BLUE), 'camera: upside down');
+  SDL_FreeSurface(Image);
+  Frame.origin := 0;
+
+  Image := FrameToPicture(@Frame, 100);
+  Check(HasColor(Image, 0, 0, $FF6464) and HasColor(Image, 2, 2, $646464), 'camera: brightness');
+  SDL_FreeSurface(Image);
+
+  Check(FrameToPicture(nil, 0) = nil, 'camera: no picture');
+  Frame.nChannels := 1;
+  Check(FrameToPicture(@Frame, 0) = nil, 'camera: unknown format');
+  Frame.nChannels := 3;
+  Frame.widthStep := 20;
+  Check(FrameToPicture(@Frame, 0) = nil, 'camera: wrong size of a line');
+  Frame.widthStep := 24;
+  Frame.width := 0;
+  Check(FrameToPicture(@Frame, 0) = nil, 'camera: empty picture');
+end;
+
+type
+  TFakeMode = (fmGood, fmMissing, fmNoPictures, fmStuck, fmLost, fmRepeated, fmException);
+
+  // a camera without device, counts what is done with it
+  TFakeCamera = class(TCameraSource)
+    Mode: TFakeMode;
+    Pictures: integer;
+    constructor Create(CameraMode: TFakeMode);
+    destructor Destroy; override;
+    function Open(): boolean; override;
+    function Read(): PSDL_Surface; override;
+    procedure Close(); override;
+  end;
+
+var
+  Opened, Closed, Freed: longint;
+
+constructor TFakeCamera.Create(CameraMode: TFakeMode);
+begin
+  inherited Create;
+  Mode := CameraMode;
+end;
+
+destructor TFakeCamera.Destroy;
+begin
+  InterLockedIncrement(Freed);
+  inherited;
+end;
+
+function TFakeCamera.Open(): boolean;
+begin
+  InterLockedIncrement(Opened);
+  if Mode = fmStuck then
+    SDL_Delay(1500);
+  Result := Mode <> fmMissing;
+end;
+
+function TFakeCamera.Read(): PSDL_Surface;
+begin
+  Result := nil;
+  SDL_Delay(5);
+  if (Mode = fmNoPictures) or ((Mode = fmLost) and (Pictures = 3)) then
+    Exit;
+  if (Mode = fmException) and (Pictures = 3) then
+    raise Exception.Create('test');
+  if (Mode = fmRepeated) and (Pictures = 3) then
+    SDL_Delay(1000)
+  else
+    Inc(Pictures);
+  Result := SDL_CreateRGBSurface(0, 8, 8, 32, $000000FF, $0000FF00, $00FF0000, $FF000000);
+  SDL_FillRect(Result, nil, $FF000000 + cardinal(Pictures));
+end;
+
+procedure TFakeCamera.Close();
+begin
+  InterLockedIncrement(Closed);
+end;
+
+var
+  Captures: integer;
+
+function CountCaptures(Index: longint): PCvCapture; cdecl;
+begin
+  Inc(Captures);
+  Result := nil;
+end;
+
+procedure TestPhotoCamera;
+var
+  OldCapture: Pointer;
+  SingWebcam: TWebcam;
+  Camera: TPhotoCamera;
+  Picture: PSDL_Surface;
+  Start: cardinal;
+  Good: boolean;
+  I: integer;
+
+  procedure Use(Mode: TFakeMode);
+  begin
+    Opened := 0;
+    Closed := 0;
+    Freed := 0;
+    Camera.Start(TFakeCamera.Create(Mode));
+  end;
+
+  // waits until the state is reached, or some seconds
+  function Reaches(State: TCameraState): boolean;
+  var
+    I: integer;
+  begin
+    for I := 1 to 400 do
+    begin
+      if Camera.GetState() = State then
+        Exit(true);
+      SDL_Delay(10);
+    end;
+    Result := false;
+  end;
+
+  function IsReleased(): boolean;
+  begin
+    Result := (Opened = 1) and (Closed = 1) and (Freed = 1);
+  end;
+
+begin
+  Camera := TPhotoCamera.Create();
+  Camera.OpenTimeout := 1000;
+  Camera.LostTimeout := 500;
+  Camera.StopTimeout := 3000;
+  Check((Camera.GetState() = csOff) and (Camera.GetPicture() = nil) and Camera.Stop(), 'camera: it is off at first');
+
+  Use(fmGood);
+  Check(Reaches(csRunning), 'camera: there are pictures');
+  Picture := Camera.GetPicture();
+  Check(Picture <> nil, 'camera: a picture is returned');
+  SDL_FreeSurface(Picture);
+  SDL_Delay(700);
+  Check(Camera.GetState() = csRunning, 'camera: it stays on');
+  Check((Closed = 0) and Camera.Stop() and IsReleased(), 'camera: it is switched off');
+  Check((Camera.GetState() = csOff) and (Camera.GetPicture() = nil), 'camera: no pictures afterwards');
+
+  Use(fmGood);
+  Check(Reaches(csRunning), 'camera: it can be switched on again');
+  Camera.Start(TFakeCamera.Create(fmGood));
+  Check((Closed = 1) and (Freed = 1) and Reaches(csRunning) and (Opened = 2), 'camera: the old one is released first');
+  Check(Camera.Stop() and (Closed = 2) and (Freed = 2), 'camera: and the new one, too');
+
+  // at once, often before the thread runs
+  Good := true;
+  Start := SDL_GetTicks();
+  for I := 1 to 50 do
+  begin
+    Use(fmGood);
+    Good := Good and Camera.Stop() and (Opened = Closed) and (Freed = 1);
+  end;
+  Check(Good and (SDL_GetTicks() - Start < 3000), 'camera: it can be stopped immediately');
+
+  Use(fmMissing);
+  Check(Reaches(csFailed), 'camera: a missing one is reported');
+  Check(Camera.Stop() and IsReleased(), 'camera: and released');
+
+  Use(fmNoPictures);
+  Check(Camera.GetState() = csOpening, 'camera: it takes some time');
+  Check(Reaches(csFailed), 'camera: one without pictures is reported');
+  Check(Camera.Stop() and IsReleased(), 'camera: and released, too');
+
+  Use(fmLost);
+  Check(Reaches(csRunning) and Reaches(csLost), 'camera: the end of the pictures is reported');
+  Check(Camera.Stop() and IsReleased(), 'camera: and released after a loss');
+
+  Use(fmRepeated);
+  Check(Reaches(csRunning) and Reaches(csLost), 'camera: repeating the last picture is a loss, too');
+  Check(Camera.Stop() and IsReleased(), 'camera: and released after repeated pictures');
+
+  Use(fmException);
+  Check(Reaches(csLost), 'camera: an exception is a loss');
+  Check(Camera.Stop() and IsReleased(), 'camera: and released after an exception');
+
+  Camera.StopTimeout := 200;
+  Use(fmStuck);
+  SDL_Delay(50);
+  Start := SDL_GetTicks();
+  Check(not Camera.Stop() and (SDL_GetTicks() - Start < 1000), 'camera: a driver that hangs does not stop the game');
+  Check((Camera.GetState() = csOff) and (Closed = 0), 'camera: it is given up');
+
+  // the sing screen and a second dialog must not use the library now
+  OldCapture := Pointer(cvCreateCameraCapture);
+  Pointer(cvCreateCameraCapture) := @CountCaptures;
+  Captures := 0;
+  Ini.WebCamID := 1;
+  SingWebcam := TWebcam.Create();
+  SingWebcam.Restart();
+  Check(CameraBusy() and (Captures = 0) and (SingWebcam.Capture = nil) and
+        (SingWebcam.GetProblem() = 'SING_OPTIONS_WEBCAM_BUSY'), 'camera: other screens do not open it meanwhile');
+  Camera.StopTimeout := 3000;
+  Camera.Start(TFakeCamera.Create(fmGood));
+  Check(Reaches(csFailed) and (Opened = 1), 'camera: a second dialog does not open it, too');
+  Check(Camera.Stop() and CameraBusy(), 'camera: it is still busy');
+  SDL_Delay(2500);
+  Freed := Freed - 1; // of the refused dialog
+  Check(IsReleased() and not CameraBusy(), 'camera: and switched off when the driver answers');
+  SingWebcam.Restart();
+  Check((Captures = 1) and (SingWebcam.GetProblem() = 'SING_OPTIONS_WEBCAM_NO_WEBCAM'), 'camera: other screens can open it again');
+  SingWebcam.Free;
+  Ini.WebCamID := 0;
+  Pointer(cvCreateCameraCapture) := OldCapture;
+
+  Use(fmGood);
+  Check(Reaches(csRunning), 'camera: another one works after that');
+  Camera.StopTimeout := 3000;
+  Camera.Free;
+  Check(IsReleased(), 'camera: it is off after the end of the dialog');
+end;
+
 procedure TestSavePlayers;
 const
   NAMES: array[0..5] of UTF8String = ('A', 'B', 'C', 'D', 'E', 'F');
@@ -849,6 +1266,439 @@ begin
   Ini.SavePlayers(1, NAMES, COLORS, LEVELS, Digests, Files, Shared);
   CheckEquals('', Saved('PlayerAvatar', 'P2') + Saved('PlayerAvatarFile', 'P2'), 'players: back to the logo');
   Check((Ini.PlayerAvatar[1] = '') and (Ini.PlayerAvatarFile[1] = ''), 'players: also at once');
+end;
+
+function NewSurface(Width, Height: integer): PSDL_Surface;
+begin
+  Result := SDL_CreateRGBSurface(0, Width, Height, 32, $000000FF, $0000FF00, $00FF0000, $FF000000);
+end;
+
+procedure SetPixel(Image: PSDL_Surface; X, Y: integer; R, G, B: byte; A: byte = 255);
+var
+  Target: PByte;
+begin
+  Target := PByte(Image^.pixels) + Y * Image^.pitch + X * 4;
+  Target[0] := R;
+  Target[1] := G;
+  Target[2] := B;
+  Target[3] := A;
+end;
+
+function GetPixel(Image: PSDL_Surface; X, Y: integer): cardinal; // $AABBGGRR
+begin
+  Result := LEtoN(PLongWord(PByte(Image^.pixels) + Y * Image^.pitch + X * 4)^);
+end;
+
+procedure TestTransparentPictures;
+var
+  Image, Colored, Loaded: PSDL_Surface;
+  FileName: IPath;
+begin
+  Image := NewSurface(24, 24);
+  SDL_FillRect(Image, nil, $FF302010);
+  Check(not IsTransparent(Image), 'transparent: an ordinary picture is not');
+  Colored := AddBackground(Image, 1, 0.5, 0);
+  Check(GetPixel(Colored, 3, 3) = $FF302010, 'transparent: an ordinary picture does not change');
+  SDL_FreeSurface(Colored);
+
+  SetPixel(Image, 5, 5, 0, 0, 0, 0);
+  SetPixel(Image, 6, 5, 200, 100, 0, 128);
+  Check(IsTransparent(Image), 'transparent: one pixel is enough');
+  Colored := AddBackground(Image, 0, 0, 1);
+  Check((GetPixel(Colored, 5, 5) = $FFFF0000) and (GetPixel(Colored, 6, 5) = $FF7F3264) and
+        (GetPixel(Colored, 7, 5) = $FF302010), 'transparent: the color is behind the picture');
+  SDL_FreeSurface(Colored);
+  Colored := AddFrame(Image, 0, 1, 0);
+  Check((GetPixel(Colored, 0, 9) = $FF00FF00) and (GetPixel(Colored, 5, 5) = $FF00FF00) and
+        (GetPixel(Colored, 7, 5) = $FF302010) and not IsTransparent(Colored), 'transparent: also with a frame');
+  SDL_FreeSurface(Colored);
+
+  FileName := SavePhoto(Path(TestDir + 'transparent'), Image, Now());
+  Loaded := LoadAvatarImage(FileName, 24);
+  Check((Loaded <> nil) and (GetPixel(Loaded, 5, 5) = 0) and (GetPixel(Loaded, 6, 5) = $800064C8) and
+        (GetPixel(Loaded, 7, 5) = $FF302010), 'transparent: saved and loaded');
+  if Loaded <> nil then
+    SDL_FreeSurface(Loaded);
+  SDL_FreeSurface(Image);
+end;
+
+{ A drawn figure in front of a pattern, another one beside it. The same as
+  test_picture in dists/convert_cutout_network.py }
+function DrawTestPicture(): PSDL_Surface;
+
+  procedure Ellipse(CX, CY, RX, RY: integer; R, G, B: byte);
+  var
+    X, Y: integer;
+  begin
+    for Y := Max(CY - RY, 0) to Min(CY + RY, 511) do
+      for X := Max(CX - RX, 0) to Min(CX + RX, 511) do
+        if Sqr(Int64(X - CX) * RY) + Sqr(Int64(Y - CY) * RX) <= Sqr(Int64(RX) * RY) then
+          SetPixel(Result, X, Y, R, G, B);
+  end;
+
+  procedure Figure(CX, CY: integer; R, G, B: byte);
+  var
+    Side: integer;
+  begin
+    Ellipse(CX, CY + 330, 170, 190, R, G, B);
+    Ellipse(CX, CY + 110, 34, 60, 205, 150, 120);
+    Ellipse(CX, CY - 20, 88, 108, 60, 40, 30);
+    Ellipse(CX, CY + 12, 70, 92, 224, 172, 140);
+    for Side := 0 to 1 do
+    begin
+      Ellipse(CX - 28 + 56 * Side, CY - 4, 12, 7, 245, 245, 245);
+      Ellipse(CX - 28 + 56 * Side, CY - 4, 6, 6, 50, 40, 40);
+      Ellipse(CX - 28 + 56 * Side, CY - 24, 16, 4, 60, 40, 30);
+    end;
+    Ellipse(CX, CY + 28, 8, 14, 205, 150, 120);
+    Ellipse(CX, CY + 62, 26, 8, 170, 60, 60);
+  end;
+
+var
+  X, Y, Light: integer;
+begin
+  Result := NewSurface(512, 512);
+  for Y := 0 to 511 do
+    for X := 0 to 511 do
+    begin
+      Light := 12 * Ord((X div 32 + Y div 32) mod 2 = 0);
+      SetPixel(Result, X, Y, 70 + X div 8 + Light, 110 + Y div 8 + Light, 150 - X div 16 + Light);
+    end;
+  Figure(470, 250, 40, 130, 60);
+  Figure(256, 200, 170, 40, 50);
+end;
+
+type
+  { cancels after a number of calls }
+  TCancelAfter = class
+    Calls: integer;
+    function IsCancelled(): boolean;
+  end;
+
+function TCancelAfter.IsCancelled(): boolean;
+begin
+  Dec(Self.Calls);
+  Result := Self.Calls < 0;
+end;
+
+function NetworkFile(): string;
+begin
+  Result := ExtractFilePath(ParamStr(0)) + 'person.wpn';
+end;
+
+function ReadBytes(const Name: string): TBytes;
+var
+  Stream: TFileStream;
+begin
+  Stream := TFileStream.Create(Name, fmOpenRead or fmShareDenyWrite);
+  SetLength(Result, Stream.Size);
+  Stream.ReadBuffer(Result[0], Length(Result));
+  Stream.Free;
+end;
+
+procedure WriteBytes(const Name: string; const Data: TBytes);
+var
+  Stream: TFileStream;
+begin
+  Stream := TFileStream.Create(TestDir + Name, fmCreate);
+  Stream.WriteBuffer(Data[0], Length(Data));
+  Stream.Free;
+end;
+
+procedure TestNetwork;
+type
+  TReference = record
+    X, Y, Value: integer;
+  end;
+const
+  // printed by dists/convert_cutout_network.py --reference: results of the
+  // original network at the edge of the figure, in thousandths
+  REFERENCE: array[0..42] of TReference = (
+    (X: 256; Y: 72; Value: 143), (X: 277; Y: 75; Value: 794), (X: 298; Y: 85; Value: 311),
+    (X: 195; Y: 102; Value: 877), (X: 185; Y: 116; Value: 605), (X: 336; Y: 135; Value: 155),
+    (X: 340; Y: 147; Value: 210), (X: 343; Y: 196; Value: 743), (X: 171; Y: 208; Value: 787),
+    (X: 175; Y: 223; Value: 228), (X: 179; Y: 233; Value: 387), (X: 185; Y: 244; Value: 831),
+    (X: 192; Y: 254; Value: 580), (X: 194; Y: 256; Value: 809), (X: 197; Y: 262; Value: 384),
+    (X: 311; Y: 269; Value: 284), (X: 208; Y: 279; Value: 460), (X: 222; Y: 293; Value: 120),
+    (X: 224; Y: 331; Value: 240), (X: 286; Y: 339; Value: 874), (X: 288; Y: 343; Value: 194),
+    (X: 213; Y: 346; Value: 131), (X: 204; Y: 349; Value: 425), (X: 191; Y: 354; Value: 388),
+    (X: 185; Y: 357; Value: 313), (X: 180; Y: 360; Value: 313), (X: 170; Y: 366; Value: 597),
+    (X: 164; Y: 370; Value: 685), (X: 357; Y: 377; Value: 846), (X: 370; Y: 389; Value: 148),
+    (X: 132; Y: 400; Value: 242), (X: 124; Y: 410; Value: 410), (X: 118; Y: 419; Value: 564),
+    (X: 397; Y: 424; Value: 598), (X: 402; Y: 433; Value: 711), (X: 106; Y: 440; Value: 132),
+    (X: 102; Y: 449; Value: 621), (X: 413; Y: 457; Value: 282), (X: 95; Y: 468; Value: 424),
+    (X: 93; Y: 476; Value: 766), (X: 90; Y: 489; Value: 338), (X: 424; Y: 500; Value: 373),
+    (X: 425; Y: 509; Value: 817));
+var
+  Network: TNetwork;
+  Image: PSDL_Surface;
+  Values, Fast, Slow: TSingles;
+  Difference, Worst: single;
+  I, J: integer;
+  Start, TimeFast: cardinal;
+  Data, Damaged: TBytes;
+  Cancel: TCancelAfter;
+  Good: boolean;
+
+  function IsRefused(const Name: string): boolean;
+  var
+    Loaded: TNetwork;
+  begin
+    Result := false;
+    try
+      Loaded := LoadPersonNetwork(Path(Name));
+      Loaded.Free;
+    except
+      on E: Exception do
+        Result := true;
+    end;
+  end;
+
+  { without weights, see dists/convert_cutout_network.py for the numbers }
+  function MakeNetwork(const Numbers: array of longint): TBytes;
+  var
+    I, Value: longint;
+  begin
+    SetLength(Result, 4 + Length(Numbers) * 4);
+    Move('WPN1', Result[0], 4);
+    for I := 0 to High(Numbers) do
+    begin
+      Value := NtoLE(Numbers[I]);
+      Move(Value, Result[4 + I * 4], 4);
+    end;
+  end;
+
+  { an error message, but no crash. A changed file can also be valid }
+  function IsHandled(const Content: TBytes): boolean;
+  var
+    Loaded: TNetwork;
+  begin
+    try
+      Loaded := TNetwork.Create(Content, 512, 512, 4);
+      Loaded.Free;
+      Result := true;
+    except
+      on E: Exception do
+        Result := E is ENetwork;
+    end;
+  end;
+
+begin
+  Network := LoadPersonNetwork(Path(NetworkFile()));
+  Image := DrawTestPicture();
+  Values := PrepareInput(Image);
+  SDL_FreeSurface(Image);
+  Start := SDL_GetTicks();
+  Fast := Network.Run(Values);
+  TimeFast := SDL_GetTicks() - Start;
+  Network.Portable := true;
+  Start := SDL_GetTicks();
+  Slow := Network.Run(Values);
+  WriteLn('        time of the network: ', TimeFast, ' ms, portable: ', SDL_GetTicks() - Start, ' ms');
+  Check((Length(Fast) = 512 * 512) and (Length(Slow) = 512 * 512), 'network: size of the result');
+
+  Worst := 0;
+  for I := 0 to High(REFERENCE) do
+  begin
+    J := REFERENCE[I].Y * 512 + REFERENCE[I].X;
+    Worst := Max(Worst, Max(Abs(Fast[J] - REFERENCE[I].Value / 1000), Abs(Slow[J] - REFERENCE[I].Value / 1000)));
+  end;
+  Check(Worst < 0.002, 'network: the results of the original one (' + FloatToStrF(Worst, ffFixed, 8, 6) + ')');
+  Worst := 0;
+  for I := 0 to High(Fast) do
+  begin
+    Difference := Abs(Fast[I] - Slow[I]);
+    if not (Difference <= Worst) then
+      Worst := Difference;
+  end;
+  Check(Worst < 0.0002, 'network: the same with and without special instructions (' + FloatToStrF(Worst, ffFixed, 8, 6) + ')');
+  Network.Portable := false;
+  Slow := Network.Run(Values);
+  Check(CompareMem(@Fast[0], @Slow[0], Length(Fast) * SizeOf(single)), 'network: always the same result');
+
+  Cancel := TCancelAfter.Create;
+  Good := true;
+  for I := 0 to 3 do
+  begin
+    Cancel.Calls := I * 1000;
+    Good := Good and (Network.Run(Values, @Cancel.IsCancelled) = nil) and (Cancel.Calls = -1);
+  end;
+  Cancel.Free;
+  Slow := Network.Run(Values);
+  Check(Good and CompareMem(@Fast[0], @Slow[0], Length(Fast) * SizeOf(single)), 'network: cancelled, and usable again');
+  Network.Free;
+
+  Data := ReadBytes(NetworkFile());
+  Check(IsRefused(TestDir + 'missing.wpn'), 'network: missing file');
+  Damaged := Copy(Data, 0, Length(Data) - 1);
+  WriteBytes('short.wpn', Damaged);
+  Check(IsRefused(TestDir + 'short.wpn') and IsHandled(Damaged), 'network: incomplete file');
+  Damaged := Copy(Data);
+  Damaged[Length(Damaged) div 2] := Damaged[Length(Damaged) div 2] xor 1;
+  WriteBytes('changed.wpn', Damaged);
+  Check(IsRefused(TestDir + 'changed.wpn'), 'network: one changed bit');
+  WriteFile('empty.wpn', '');
+  Check(IsRefused(TestDir + 'empty.wpn') and IsHandled(nil), 'network: empty file');
+
+  // small networks: "multiply" with a full second input that has one row, and with
+  // the mean of each channel
+  Network := TNetwork.Create(MakeNetwork([1, 2, 0, 1,
+    3, 0, 0, 1, 0, 0, 0, 0, 1, 3, 1, 1]), 1, 3, 1);
+  Slow := Network.Run(TSingles.Create(2, 3, 5));
+  Network.Free;
+  Check((Length(Slow) = 3) and (Slow[0] = 4) and (Slow[1] = 9) and (Slow[2] = 25), 'network: multiply one row');
+  Network := TNetwork.Create(MakeNetwork([2, 3, 0, 2,
+    5, 0, -1, 1, 0, 0, 0, 0, 1, 1, 2, 2,
+    3, 0, 1, 2, 0, 0, 0, 0, 2, 1, 2, 2]), 2, 1, 2);
+  Slow := Network.Run(TSingles.Create(1, 10, 3, 30));
+  Network.Free;
+  Check((Length(Slow) = 4) and (Slow[0] = 2) and (Slow[1] = 200) and (Slow[2] = 6) and (Slow[3] = 600),
+        'network: multiply with one value per channel');
+  // without the comparison of the content
+  Good := true;
+  for I := 0 to 67 do // the header and the first step
+    for J := 0 to 2 do
+    begin
+      Damaged := Copy(Data);
+      case J of
+        0: Damaged[I] := Damaged[I] xor 1;
+        1: Damaged[I] := $7F;
+        2: Damaged[I] := $FF;
+      end;
+      Good := Good and IsHandled(Damaged);
+    end;
+  for I := 1 to 60 do
+    Good := Good and IsHandled(Copy(Data, 0, I * I * 7));
+  Check(Good, 'network: nothing in a file leads to a crash');
+end;
+
+procedure TestCutout;
+var
+  Image, Cut, Small: PSDL_Surface;
+  Mask: TSingles;
+  X, Y, I: integer;
+  Good, Clean: boolean;
+  Cutout: TCutout;
+  Network: TNetwork;
+  Start: cardinal;
+  State: TCutoutState;
+
+  procedure Fill(X1, Y1, X2, Y2: integer; Value: single);
+  var
+    X, Y: integer;
+  begin
+    for Y := Y1 to Y2 do
+      for X := X1 to X2 do
+        Mask[Y * 512 + X] := Value;
+  end;
+
+  function WaitForEnd(): TCutoutState;
+  begin
+    Start := SDL_GetTicks();
+    repeat
+      SDL_Delay(5);
+      Result := Cutout.GetState();
+    until (Result <> cuWorking) or (SDL_GetTicks() - Start > 60000);
+  end;
+
+begin
+  SetLength(Mask, 512 * 512);
+  Fill(0, 0, 511, 511, 0);
+  Fill(156, 100, 356, 511, 1);
+  Fill(357, 100, 357, 511, 0.3); // soft edge
+  Fill(420, 100, 500, 300, 1);   // somebody else
+  Check(KeepPerson(Mask) and (Mask[300 * 512 + 256] = 1) and (Mask[300 * 512 + 357] = single(0.3)) and
+        (Mask[200 * 512 + 450] = 0), 'cut-out: only the person in the middle stays');
+  Fill(0, 0, 511, 511, 0);
+  Check(not KeepPerson(Mask), 'cut-out: nobody');
+  Fill(420, 0, 511, 511, 1);
+  Check(not KeepPerson(Mask), 'cut-out: nobody in the middle');
+  Fill(216, 0, 296, 511, 1);
+  Check(not KeepPerson(Mask), 'cut-out: an object that is narrower than a head');
+  Fill(0, 0, 511, 511, 1);
+  Check(not KeepPerson(Mask), 'cut-out: the whole photo is no person');
+
+  // blue background that shines through at the edge
+  Image := NewSurface(512, 512);
+  SDL_FillRect(Image, nil, $FFFF0000);
+  Fill(0, 0, 511, 511, 0);
+  Fill(156, 100, 356, 511, 1);
+  for Y := 100 to 511 do
+    for X := 156 to 356 do
+      SetPixel(Image, X, Y, 200, 100, 0);
+  for I := 1 to 3 do
+  begin
+    Fill(356 + I, 100, 356 + I, 511, 1 - I / 4);
+    for Y := 100 to 511 do
+      SetPixel(Image, 356 + I, Y, 200 - 50 * I, 100 - 25 * I, 64 * I);
+  end;
+  Cut := ApplyMask(Image, Mask);
+  Good := (GetPixel(Cut, 256, 300) = $FF0064C8) and (GetPixel(Cut, 20, 20) = 0) and
+    InRange(GetPixel(Cut, 358, 300) shr 24, 100, 160);
+  Clean := true;
+  for Y := 0 to 511 do
+    for X := 0 to 511 do
+      Clean := Clean and ((GetPixel(Cut, X, Y) shr 16) and 255 < 40);
+  Check(Good, 'cut-out: transparent background');
+  Check(Clean, 'cut-out: nothing of the background is left in the colors');
+  SDL_FreeSurface(Cut);
+  SDL_FreeSurface(Image);
+
+  // everything together, with the figure at the side
+  Network := LoadPersonNetwork(Path(NetworkFile()));
+  Image := DrawTestPicture();
+  Cut := CutOutPerson(Network, Image);
+  Check((Cut <> nil) and (GetPixel(Cut, 256, 212) = GetPixel(Image, 256, 212)) and
+        (GetPixel(Cut, 256, 450) = GetPixel(Image, 256, 450)) and (GetPixel(Cut, 470, 260) = 0) and
+        (GetPixel(Cut, 490, 500) = 0) and (GetPixel(Cut, 30, 30) = 0), 'cut-out: a figure beside another one');
+  if Cut <> nil then
+    SDL_FreeSurface(Cut);
+  Small := SquareImage(Image, 240); // smaller than the network
+  Cut := CutOutPerson(Network, Small);
+  Check((Cut <> nil) and (Cut^.w = 240) and (GetPixel(Cut, 120, 100) = GetPixel(Small, 120, 100)) and
+        (GetPixel(Cut, 220, 122) = 0) and (GetPixel(Cut, 14, 14) = 0), 'cut-out: a small photo');
+  if Cut <> nil then
+    SDL_FreeSurface(Cut);
+  SDL_FreeSurface(Small);
+  Network.Free;
+
+  Cutout := TCutout.Create;
+  Check((Cutout.GetState() = cuNone) and (Cutout.TakeResult() = nil), 'cut-out: nothing to do');
+  Cutout.Start(Path(NetworkFile()), Image);
+  SDL_FillRect(Image, nil, 0); // the thread has a copy
+  State := WaitForEnd();
+  Cut := Cutout.TakeResult();
+  Check((State = cuDone) and (Cut <> nil) and (GetPixel(Cut, 256, 212) shr 24 = 255) and (GetPixel(Cut, 470, 260) = 0),
+        'cut-out: in the background');
+  Check(Cutout.TakeResult() = nil, 'cut-out: the result can be taken once');
+  if Cut <> nil then
+    SDL_FreeSurface(Cut);
+
+  SDL_FreeSurface(Image);
+  Image := DrawTestPicture();
+  Good := true;
+  for I := 0 to 24 do // at every moment, also before the thread runs
+  begin
+    Cutout.Start(Path(NetworkFile()), Image);
+    SDL_Delay(I * I div 2);
+    Start := SDL_GetTicks();
+    if I mod 2 = 0 then
+      Cutout.Cancel()
+    else
+      Cutout.Start(Path(NetworkFile()), Image);
+    Good := Good and (SDL_GetTicks() - Start < 500);
+  end;
+  Cutout.Cancel();
+  Check(Good and (Cutout.GetState() = cuNone), 'cut-out: cancelled at once');
+  Cutout.Start(Path(TestDir + 'missing.wpn'), Image);
+  Check((WaitForEnd() = cuNoNetwork) and (Cutout.TakeResult() = nil), 'cut-out: the network is missing');
+  Cutout.Start(Path(TestDir + 'changed.wpn'), Image);
+  Check(WaitForEnd() = cuNoNetwork, 'cut-out: the network is damaged');
+  Cutout.Start(Path(NetworkFile()), Image);
+  Check(WaitForEnd() = cuDone, 'cut-out: and it works again');
+  Cutout.Start(Path(NetworkFile()), Image);
+  Cutout.Free; // while it is working
+  SDL_FreeSurface(Image);
 end;
 
 {$IFDEF UNIX}
@@ -911,8 +1761,18 @@ begin
   cvReleaseImage(@Copy);
   Check((Image = nil) and (Gray = nil) and (Copy = nil), 'webcam: images are released');
 
-  Capture := cvCreateCameraCapture(63);
-  Check(Capture = nil, 'webcam: a missing camera is no error');
+  // never opens a real camera, and macOS could ask for the permission
+  {$IFDEF DARWIN}
+  WriteLn('skipped  webcam: a missing camera is no error');
+  {$ELSE}
+  if FileExists('/dev/video63') or (GetEnvironmentVariable('WORLDPARTY_WEBCAM') <> '') then
+    WriteLn('skipped  webcam: a missing camera is no error')
+  else
+  begin
+    Capture := cvCreateCameraCapture(63);
+    Check(Capture = nil, 'webcam: a missing camera is no error');
+  end;
+  {$ENDIF}
   Check(cvQueryFrame(nil) = nil, 'webcam: no frame without a camera');
 end;
 {$ENDIF}
@@ -933,7 +1793,14 @@ begin
     TestSongs;
     TestCharacters;
     TestAvatarFiles;
+    TestPhotoFiles;
+    TestDeletedPictures;
+    TestFrames;
+    TestPhotoCamera;
     TestSavePlayers;
+    TestTransparentPictures;
+    TestNetwork;
+    TestCutout;
     Ini.DeveloperMode := 1;
     Ini.VocalsInput := 1;
     SoundPath := Path(TestDir + 'none'); // no sounds needed

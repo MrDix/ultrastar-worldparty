@@ -25,29 +25,32 @@ make install DESTDIR="$dest" >"$dest.log" 2>&1 || { cat "$dest.log"; exit 1; }
 data=$(dirname "$(find "$dest" -type d -name avatars)")
 [ -f "$data/avatars/Readme.txt" ] || fail "avatars are installed"
 [ -f "$data/covers/Common/NoCover.jpg" ] || fail "covers are installed"
+for file in person.wpn License.txt Readme.txt; do
+  cmp "game/resources/cutout/$file" "$data/resources/cutout/$file" || fail "resources/cutout/$file is installed"
+done
 
-mkdir "$data/covers/Own covers"
-for file in "avatars/My picture.jpg" "covers/My cover.jpg" \
+mkdir "$data/covers/Own covers" "$data/avatars/deleted"
+for file in "avatars/My picture.jpg" "avatars/deleted/My picture.jpg" "covers/My cover.jpg" \
             "covers/Common/My cover.jpg" "covers/Language/My cover.jpg" \
             "covers/Own covers/My cover.jpg"; do
   echo own >"$data/$file"
 done
 make uninstall DESTDIR="$dest" >>"$dest.log" 2>&1 || { cat "$dest.log"; exit 1; }
-for file in "avatars/My picture.jpg" "covers/My cover.jpg" \
+for file in "avatars/My picture.jpg" "avatars/deleted/My picture.jpg" "covers/My cover.jpg" \
             "covers/Common/My cover.jpg" "covers/Language/My cover.jpg" \
             "covers/Own covers/My cover.jpg"; do
   [ "$(cat "$data/$file")" = own ] || fail "$file is kept"
 done
-[ "$(count_files)" = 5 ] || fail "all installed files are removed"
+[ "$(count_files)" = 6 ] || fail "all installed files are removed"
 echo "ok       own pictures and covers are kept, all installed files are removed"
 
 # 2. without own files
-for file in "avatars/My picture.jpg" "covers/My cover.jpg" \
+for file in "avatars/My picture.jpg" "avatars/deleted/My picture.jpg" "covers/My cover.jpg" \
             "covers/Common/My cover.jpg" "covers/Language/My cover.jpg" \
             "covers/Own covers/My cover.jpg"; do
   rm "$data/$file"
 done
-rmdir "$data/covers/Own covers"
+rmdir "$data/covers/Own covers" "$data/avatars/deleted"
 make install DESTDIR="$dest" >>"$dest.log" 2>&1 || { cat "$dest.log"; exit 1; }
 make uninstall DESTDIR="$dest" >>"$dest.log" 2>&1 || { cat "$dest.log"; exit 1; }
 [ "$(count_files)" = 0 ] || fail "all files are removed"

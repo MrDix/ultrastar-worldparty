@@ -255,6 +255,19 @@ type
 
   end;
 
+  TThemePhoto = class(TThemeBasic)
+    TextTitle:     TThemeText;
+    TextMessage:   TThemeText;
+    TextCountdown: TThemeText;
+    Picture:       TThemePosition;
+    OutlineColor:  TRGB; // shows where to stand
+    OutlineAlpha:  real;
+    ButtonPhoto:   TThemeButton;
+    ButtonSwitch:  TThemeButton; // between the cut-out person and the whole photo
+    ButtonAgain:   TThemeButton;
+    ButtonCancel:  TThemeButton;
+  end;
+
   TThemePlayerSelector = class(TThemeBasic)
     PlayerButtonName:          TThemeButton;
     PlayerButtonAvatar:        TThemeButton;
@@ -274,6 +287,8 @@ type
     SelectPlayersCount:  TThemeSelectSlide;
     SelectPlayerColor:   TThemeSelectSlide;
     SelectPlayerLevel:   TThemeSelectSlide;
+    PhotoButton:         TThemeButton;
+    DeletePictureButton:   TThemeButton;
     SingButton: TThemeButton;
     ExitButton: TThemeButton;
   end;
@@ -1332,6 +1347,7 @@ type
     Loading:                TThemeLoading;
     Main:                   TThemeMain;
     PlayerSelector:         TThemePlayerSelector;
+    Photo:                  TThemePhoto;
     Song:                   TThemeSong;
     Sing:                   TThemeSing;
     LyricBar:               TThemeLyricBar;
@@ -1650,6 +1666,7 @@ end;
 function TTheme.LoadTheme(ThemeNum: integer; sColor: integer): boolean;
 var
   I, J:    integer;
+  ColorName: string;
 begin
   Result := false;
 
@@ -1722,6 +1739,8 @@ begin
       Self.ReadProperty('NamePlayerScrollAvatar', 'Distance', 40, PlayerSelector.PlayerScrollAvatar.DistanceAvatars);
 
       ThemeLoadButton(PlayerSelector.PlayerAvatar, 'NamePlayerAvatar');
+      Self.ThemeLoadButton(Self.PlayerSelector.PhotoButton, 'NamePhotoButton');
+      Self.ThemeLoadButton(Self.PlayerSelector.DeletePictureButton, 'NameDeletePictureButton');
       Self.ThemeLoadButton(Self.PlayerSelector.SingButton, 'NamePlayerSingButton');
       Self.ThemeLoadButton(Self.PlayerSelector.ExitButton, 'NamePlayerExitButton');
 
@@ -1737,6 +1756,23 @@ begin
       end;
 
       ThemeLoadButton(PlayerSelector.PlayerSelectCurrent, 'NamePlayerSelectCurrent');
+
+      //Photo of the webcam
+      Self.ThemeLoadBasic(Self.Photo, 'Photo');
+      Self.ThemeLoadText(Self.Photo.TextTitle, 'PhotoTitle');
+      Self.ThemeLoadText(Self.Photo.TextMessage, 'PhotoMessage');
+      Self.ThemeLoadText(Self.Photo.TextCountdown, 'PhotoCountdown');
+      Self.ThemeLoadPosition(Self.Photo.Picture, 'PhotoPicture');
+      Self.SetInheritance('PhotoOutline');
+      Self.ReadProperty('PhotoOutline', 'Alpha', 1, Self.Photo.OutlineAlpha);
+      Self.ReadProperty('PhotoOutline', 'Color', 'White', ColorName);
+      I := ColorExists(ColorName);
+      if I >= 0 then
+        Self.Photo.OutlineColor := Color[I].RGB;
+      Self.ThemeLoadButton(Self.Photo.ButtonPhoto, 'PhotoButtonPhoto');
+      Self.ThemeLoadButton(Self.Photo.ButtonSwitch, 'PhotoButtonSwitch');
+      Self.ThemeLoadButton(Self.Photo.ButtonAgain, 'PhotoButtonAgain');
+      Self.ThemeLoadButton(Self.Photo.ButtonCancel, 'PhotoButtonCancel');
 
       //Song
       ThemeSongLoad();
@@ -3939,6 +3975,7 @@ begin
   Self.Loading := TThemeLoading.Create();
   Self.Main := TThemeMain.Create();
   Self.PlayerSelector := TThemePlayerSelector.Create();
+  Self.Photo := TThemePhoto.Create();
   Self.Song := TThemeSong.Create();
   Self.Sing := TThemeSing.Create();
   Self.Jukebox := TThemeJukebox.Create();

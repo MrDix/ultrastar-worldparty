@@ -18,8 +18,10 @@ from check_old_avatars import old_pictures
 
 TIMEOUT = 120  # seconds for one run of the installer or uninstaller
 REPLACED = "boy11.jpg"  # own picture with the name of an old one
+DELETED = "deleted"  # subfolder for pictures that were deleted in the game
 SAME_SIZE = "girl46.jpg"  # own picture with the name and the size of an old one
-OWN = {"My picture.jpg": b"own picture", REPLACED: b"own picture with an old name"}
+OWN = {"My picture.jpg": b"own picture", REPLACED: b"own picture with an old name",
+       os.path.join(DELETED, REPLACED): b"own picture that was deleted in the game"}
 README = "Readme.txt"
 OLD_VERSION = "1.0"
 
@@ -100,16 +102,17 @@ def test(folder, install, uninstall, pictures, registry):
     uninstaller = os.path.join(folder, "Uninstall.exe")
 
     def add(files):
-        os.makedirs(avatars, exist_ok=True)
         for name, data in files.items():
+            os.makedirs(os.path.dirname(os.path.join(avatars, name)), exist_ok=True)
             with open(os.path.join(avatars, name), "wb") as file:
                 file.write(data)
 
     def content():
         found = {}
-        for name in os.listdir(avatars) if os.path.isdir(avatars) else ():
-            with open(os.path.join(avatars, name), "rb") as file:
-                found[name] = file.read()
+        for path, _, names in os.walk(avatars):  # nothing if the folder is missing
+            for name in names:
+                with open(os.path.join(path, name), "rb") as file:
+                    found[os.path.relpath(file.name, avatars)] = file.read()
         return found
 
     def state():
@@ -136,6 +139,11 @@ def test(folder, install, uninstall, pictures, registry):
     check("the game is registered", registry.read() is not None)
     with open(uninstaller, "rb") as file:
         new_uninstaller = file.read()
+    network = os.path.join("resources", "cutout", "person.wpn")
+    with open(os.path.join(os.path.dirname(__file__), "..", "game", network), "rb") as file:
+        original = file.read()
+    with open(os.path.join(folder, network), "rb") as file:
+        check("the network for the photos is installed", file.read() == original)
     found = content()
     check("the readme is installed", found.pop(README, None) is not None)
     check("only the old pictures are removed", found == own, sorted(found))
@@ -194,12 +202,14 @@ def test(folder, install, uninstall, pictures, registry):
     print("Install twice and uninstall without own pictures")
     for name in own:
         os.remove(os.path.join(avatars, name))
+    os.rmdir(os.path.join(avatars, DELETED))
     add(pictures)
     install()
     install()
     check("only the readme is there", list(content()) == [README])
     uninstall()
     check("the game is removed", not os.path.exists(program))
+    check("the network for the photos is removed", not os.path.exists(os.path.join(folder, network)))
     check("the empty folder is removed", not os.path.exists(avatars))
 
 
