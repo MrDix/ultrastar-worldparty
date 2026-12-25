@@ -62,6 +62,7 @@ type
         ShowPerson: boolean;  // the player chose this one
         Color: TRGB;          // of the player, behind the person
         PictureTexture: TTexture;
+        PreviewDrawn: boolean; // this texture, at least once
         CountdownStart: cardinal;
         LastNumber: integer;
         TextTitle, TextMessage, TextCountdown: integer;
@@ -246,6 +247,7 @@ procedure TScreenPhoto.SetPictureTexture();
 var
   Colored: PSDL_Surface;
 begin
+  Self.PreviewDrawn := false;
   if Self.PictureTexture.TexNum <> 0 then
     UTexture.Texture.UnLoadTexture(Self.PictureTexture);
   if Self.ShowPerson then
@@ -404,6 +406,7 @@ begin
               Self.SetStep(stCountdown, 'SING_PLAYER_PHOTO_OUTLINE');
             end;
           stReview:
+            if Self.PreviewDrawn then // else the key was pressed before the player could see it
             begin
               if Self.ShowPerson then
                 Saved := Self.OnKeep(Self.Person)
@@ -513,6 +516,7 @@ begin
   if (Self.Picture <> nil) and (Self.PictureTexture.TexNum <> 0) and (Self.Step <> stFailed) then
   begin
     Self.DrawPicture();
+    Self.PreviewDrawn := true;
     if Self.Step in [stLive, stCountdown] then
       Self.DrawOutline();
   end;

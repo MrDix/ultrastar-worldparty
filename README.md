@@ -152,10 +152,11 @@ countdown of three seconds. The player gets it when you choose "Keep":
   `avatars`, as `Webcam photo <date> <time>.png`, and only if you keep it. On
   Linux and macOS only you can read the file.
 - The webcam is switched on when the dialog opens and off when it closes. If you
-  cancel while it is still being switched on, there is no message, and it is
-  switched off as soon as its driver is ready. If it is already on and the driver
-  does not answer, it can stay on after the dialog is closed, until the driver
-  answers or the game ends. The game tells you then.
+  cancel while it is still being switched on, the game switches it off as soon as
+  its driver is ready. If the driver hangs then, the webcam can stay on until the
+  driver answers or the game ends, without a message, because the dialog is
+  already closed. If the webcam is already on when you close the dialog and its
+  driver does not answer, it can also stay on, and the game tells you.
 - The first start of a webcam can take long, for example if a security program
   asks whether the game may use it. The dialog waits for it until you choose
   "Cancel".

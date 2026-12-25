@@ -102,7 +102,7 @@ type
   TTextureUnit = class
     private
       { creates the texture from the part of the surface with the given size and
-        frees the surface }
+        frees the surface. The texture is empty (TexNum is 0) if that fails }
       function SurfaceToTexture(TexSurface: PSDL_Surface; Typ: TTextureType; const Identifier: IPath;
         oldWidth, oldHeight: integer): TTexture;
     public
@@ -210,11 +210,22 @@ begin
     Result := Self.SurfaceToTexture(Copy, TEXTURE_TYPE_TRANSPARENT, Name, Copy.W, Copy.H);
 end;
 
+{ forgets the errors of earlier calls }
+procedure ClearErrors();
+var
+  I: integer;
+begin
+  for I := 1 to 32 do // not endless, without a context there always is an error
+    if glGetError() = GL_NO_ERROR then
+      Exit;
+end;
+
 function TTextureUnit.SurfaceToTexture(TexSurface: PSDL_Surface; Typ: TTextureType; const Identifier: IPath;
   oldWidth, oldHeight: integer): TTexture;
 var
   newWidth, newHeight: integer;
   ActTex: GLuint;
+  Error: GLenum;
 begin
   FillChar(Result, SizeOf(Result), 0);
 
@@ -245,6 +256,7 @@ begin
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  ClearErrors(); // only the error of the upload counts
   glTexImage2D( //load data into gl texture
     GL_TEXTURE_2D,
     0,
@@ -256,6 +268,15 @@ begin
     GL_UNSIGNED_BYTE,
     TexSurface.pixels
   );
+  Error := glGetError();
+  SDL_FreeSurface(TexSurface);
+  if (ActTex = 0) or (Error <> GL_NO_ERROR) then // for example not enough memory
+  begin
+    Log.LogError('Cannot create a texture with ' + IntToStr(newWidth) + ' x ' + IntToStr(newHeight) +
+      ' pixels, error ' + IntToStr(Error), 'TTextureUnit.SurfaceToTexture');
+    glDeleteTextures(1, @ActTex); // 0 is ignored
+    Exit;
+  end;
 
   // setup texture struct
   with Result do
@@ -289,8 +310,6 @@ begin
 
     Name := Identifier;
   end;
-
-  SDL_FreeSurface(TexSurface);
 end;
 
 procedure TTextureUnit.UnLoadTexture(var Texture: TTexture);
