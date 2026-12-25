@@ -311,7 +311,7 @@ install-data-recursive:
 uninstall: uninstall-all
 
 .PHONY: uninstall-all
-uninstall-all: uninstall-data uninstall-exec uninstall-plugins uninstall-desktop
+uninstall-all: uninstall-plugins uninstall-data uninstall-exec uninstall-desktop
 
 .PHONY: uninstall-desktop
 uninstall-desktop:
@@ -320,8 +320,12 @@ uninstall-desktop:
 
 .PHONY: uninstall-data
 uninstall-data:
-	$(RM_REC) "$(DESTDIR)$(INSTALL_DATADIR)/avatars"
-	$(RM_REC) "$(DESTDIR)$(INSTALL_DATADIR)/covers"
+# users add own pictures to these two folders: only remove the installed files
+	$(RM)     "$(DESTDIR)$(INSTALL_DATADIR)/avatars/Readme.txt"
+	-rmdir "$(DESTDIR)$(INSTALL_DATADIR)/avatars"
+	$(MAKE) RECURSIVE_SRC_DIR="$(USDXWP_GAME_DIR)/covers" \
+            RECURSIVE_DST_DIR="$(DESTDIR)$(INSTALL_DATADIR)/covers" \
+            uninstall-data-recursive
 	$(RM_REC) "$(DESTDIR)$(INSTALL_DATADIR)/fonts"
 	$(RM_REC) "$(DESTDIR)$(INSTALL_DATADIR)/languages"
 	$(RM_REC) "$(DESTDIR)$(INSTALL_DATADIR)/resources"
@@ -332,6 +336,24 @@ uninstall-data:
 	$(RM_REC) "$(DESTDIR)$(INSTALL_DATADIR)/webs"
 	$(RM)     "$(DESTDIR)$(INSTALL_DATADIR)/LICENSE"
 	-rmdir "$(DESTDIR)$(INSTALL_DATADIR)"
+
+# removes the files that install-data-recursive has installed, and the folders
+# if they are empty then
+.PHONY: uninstall-data-recursive
+uninstall-data-recursive:
+	@for file in "$(RECURSIVE_SRC_DIR)"/*; do \
+	  filename=`basename "$$file"`; \
+	  if test -f "$$file"; then \
+	    echo "$(RM) \"$(RECURSIVE_DST_DIR)/$$filename\""; \
+	    $(RM) "$(RECURSIVE_DST_DIR)/$$filename" || exit 1; \
+	  fi; \
+	  if test -d "$$file"; then \
+	    $(MAKE) RECURSIVE_SRC_DIR="$$file" \
+	            RECURSIVE_DST_DIR="$(RECURSIVE_DST_DIR)/$$filename" \
+	            uninstall-data-recursive || exit 1; \
+	  fi; \
+	done
+	-rmdir "$(RECURSIVE_DST_DIR)"
 
 .PHONY: uninstall-exec
 uninstall-exec:

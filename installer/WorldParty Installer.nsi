@@ -470,6 +470,8 @@ SectionEnd
 ; Main
 ; ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~ ~+~
 
+; /SD is the answer in silent mode (/S), where no window may wait for input:
+; install over an existing version, never close a running game.
 Function .onInit
 
 	System::Call 'kernel32::CreateMutexA(i 0, i 0, t "${exe} Installer.exe") ?e'
@@ -477,7 +479,7 @@ Function .onInit
 	Pop $R0
 
 	StrCmp $R0 0 +3
-	MessageBox MB_OK|MB_ICONEXCLAMATION $(oninit_running)
+	MessageBox MB_OK|MB_ICONEXCLAMATION $(oninit_running) /SD IDOK
 	Abort
 
 	ReadRegStr $R0 "${PRODUCT_UNINST_ROOT_KEY}" "${PRODUCT_UNINST_KEY}" 'DisplayVersion'
@@ -485,6 +487,7 @@ Function .onInit
 	${If} "$R0" == "${PRODUCT_VERSION}"
 		MessageBox MB_YESNO|MB_ICONEXCLAMATION \
 			"${name} $R0 $(oninit_alreadyinstalled). $\n$\n $(oninit_installagain)" \
+			/SD IDYES \
 			IDYES continue
 		Abort
 	${EndIf}
@@ -499,6 +502,7 @@ Function .onInit
 	${If} "$R0" != "${PRODUCT_VERSION}"
 		MessageBox MB_YESNO|MB_ICONEXCLAMATION \
 			"${name} $R0 $(oninit_alreadyinstalled). $\n$\n $(oninit_updateWorldParty) $R0$R1 -> ${version} (${FullVersion})" \
+			/SD IDYES \
 			IDYES continue
 			Abort
 	${EndIf}
@@ -506,12 +510,13 @@ Function .onInit
 
 continue:
 	ReadRegStr $R2 "${PRODUCT_UNINST_ROOT_KEY}" "${PRODUCT_UNINST_KEY}" 'UninstallString'
-	MessageBox MB_YESNO|MB_ICONEXCLAMATION "$(oninit_uninstall)" IDNO done
+	MessageBox MB_YESNO|MB_ICONEXCLAMATION "$(oninit_uninstall)" /SD IDNO IDNO done
 	ExecWait '"$R2" _?=$INSTDIR'
 
 done:
 
 ;--------- Splash image
+${Unless} ${Silent}
   InitPluginsDir
   File "/oname=${path_images}\logo.bmp" "${path_images}\logo.bmp"
 
@@ -519,6 +524,7 @@ done:
 
   Pop $0 ; $0 has '1' if the user closed the splash screen early,
          ; '0' if everything closed normally, and '-1' if some error occurred.
+${EndUnless}
 ;-----------------------
 
 	!insertmacro MUI_LANGDLL_DISPLAY
@@ -534,7 +540,7 @@ Function un.onInit
 
 	${nsProcess::FindProcess} "${exe}.exe" $R0
 	StrCmp $R0 0 0 +2
-	MessageBox MB_YESNO|MB_ICONEXCLAMATION '$(oninit_closeWorldParty)' IDYES closeit IDNO end
+	MessageBox MB_YESNO|MB_ICONEXCLAMATION '$(oninit_closeWorldParty)' /SD IDNO IDYES closeit IDNO end
 
 closeit:
 	${nsProcess::KillProcess} "${exe}.exe" $R0
@@ -542,7 +548,7 @@ closeit:
 
 	${nsProcess::FindProcess} "${exe}.exe" $R0
 	StrCmp $R0 0 0 +2
-	MessageBox MB_YESNO|MB_ICONEXCLAMATION '$(oninit_closeWorldParty)' IDYES closeWorldParty IDNO end
+	MessageBox MB_YESNO|MB_ICONEXCLAMATION '$(oninit_closeWorldParty)' /SD IDNO IDYES closeWorldParty IDNO end
 
 closeWorldParty:
 	${nsProcess::KillProcess} "${exe}.exe" $R0

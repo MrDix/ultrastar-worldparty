@@ -96,6 +96,12 @@ jobs:
           $installer = Get-ChildItem "installer\dist\*.exe" | Select-Object -First 1
           Move-Item $installer.FullName "WorldParty-windows-installer-${{ env.versionName }}.exe"
 
+      - name: Check that the installer and uninstaller keep own player pictures
+        shell: pwsh
+        timeout-minutes: 12
+        run: |
+          python tests/installer_test.py "WorldParty-windows-installer-${{ env.versionName }}.exe"
+
       - name: Create portable archive
         shell: pwsh
         run: |

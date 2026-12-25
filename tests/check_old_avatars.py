@@ -28,10 +28,14 @@ def read(name):
         return file.read()
 
 
-def main():
+def old_pictures():
     names = git("ls-tree", "--name-only", COMMIT, FOLDER).decode().split("\n")
-    pictures = {name[len(FOLDER):]: git("cat-file", "blob", COMMIT + ":" + name)
-                for name in names if name.endswith(".jpg")}
+    return {name[len(FOLDER):]: git("cat-file", "blob", COMMIT + ":" + name)
+            for name in names if name.endswith(".jpg")}
+
+
+def main():
+    pictures = old_pictures()
     sizes = {name: len(data) for name, data in pictures.items()}
     digests = sorted(hashlib.md5(data).hexdigest() for data in pictures.values())
 

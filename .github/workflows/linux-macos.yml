@@ -47,6 +47,8 @@ jobs:
           ./autogen.sh
           ./configure
           make check
+      - name: Check that uninstalling keeps own files
+        run: sh tests/uninstall_test.sh "$RUNNER_TEMP/uninstall-test"
 
   test_song:
     name: Create test song
